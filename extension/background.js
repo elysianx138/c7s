@@ -45,16 +45,16 @@ function pickNum(...vals) {
   return 0
 }
 
-function summarizeShape(obj, depth = 0) {
+function summarizeShape(obj, depth = 0, maxDepth = 4) {
   if (obj === null || obj === undefined) return typeof obj
   if (typeof obj !== 'object') return typeof obj === 'string' ? `string(${obj.length})` : obj
-  if (depth >= 3) return Array.isArray(obj) ? `Array(${obj.length})` : 'Object'
+  if (depth >= maxDepth) return Array.isArray(obj) ? `Array(${obj.length})` : 'Object'
   if (Array.isArray(obj)) {
-    return obj.length > 0 ? [summarizeShape(obj[0], depth + 1), `...len=${obj.length}`] : []
+    return obj.length > 0 ? [summarizeShape(obj[0], depth + 1, maxDepth), `...len=${obj.length}`] : []
   }
   const out = {}
-  for (const [k, v] of Object.entries(obj).slice(0, 40)) {
-    out[k] = summarizeShape(v, depth + 1)
+  for (const [k, v] of Object.entries(obj).slice(0, 45)) {
+    out[k] = summarizeShape(v, depth + 1, maxDepth)
   }
   return out
 }
@@ -135,20 +135,93 @@ function parseAnalysisResponse(rawText) {
   }
 }
 
+function normalizeDistList(arr, labelMap = null) {
+  if (!Array.isArray(arr)) return []
+  const items = arr.map((x) => {
+    const rawKey = String(x.name ?? x.label ?? x.key ?? x.id ?? x.attr_name ?? '未知')
+    const label = (labelMap && labelMap[rawKey]) || rawKey
+    const count = Number(x.count ?? x.value ?? x.user_cnt ?? x.cnt ?? 0)
+    return { label, count: Number.isFinite(count) ? count : 0 }
+  }).filter(x => x.count > 0)
+  const total = items.reduce((s, i) => s + i.count, 0) || 1
+  return items
+    .sort((a, b) => b.count - a.count)
+    .map(i => ({ ...i, ratio: Number((i.count / total).toFixed(4)) }))
+}
+
+function parseUserAttr(json) {
+  if (!json || typeof json !== 'object') return { genders: [], ages: [], provinces: [] }
+  const root = json.user_attr || json.data || json
+  const attrList = Array.isArray(root.list) ? root.list[0] || root : root
+  const genderMap = { '1': '男', '2': '女', '0': '未知', male: '男', female: '女', unknown: '未知' }
+  const genders = normalizeDistList(attrList.genders || attrList.gender || root.genders, genderMap)
+  const ages = normalizeDistList(attrList.ages || attrList.age || root.ages)
+  const provinces = normalizeDistList(attrList.provinces || attrList.province || root.provinces).slice(0, 8)
+  return { genders, ages, provinces }
+}
+
+function parseFollowerOverview(json) {
+  if (!json || typeof json !== 'object') return { totalFollowers: 0, netGain30d: 0 }
+  const list = json?.category_list?.[0]?.list || json?.list || json?.data?.list || []
+  if (!Array.isArray(list) || list.length === 0) return { totalFollowers: 0, netGain30d: 0 }
+  const latest = list[list.length - 1]
+  const totalFollowers = pickNum(latest?.cumulate_user, latest?.total_user, latest?.count)
+  const netGain30d = list.reduce((sum, d) => sum + Number(d.netgain_user ?? (Number(d.new_user || 0) - Number(d.cancel_user || 0))), 0)
+  return { totalFollowers, netGain30d }
+}
+
+function parseRevenue(json) {
+  if (!json || typeof json !== 'object') {
+    return { enabled: false, total30d: 0, currency: 'CNY', note: '未开通流量主或暂无收入接口数据', daily: [] }
+  }
+  if (json?.base_resp?.ret && json.base_resp.ret !== 0) {
+    return { enabled: false, total30d: 0, currency: 'CNY', note: '当前账号未开通流量主或无权限', daily: [] }
+  }
+  const list = json?.list || json?.data?.list || json?.income_list || []
+  if (!Array.isArray(list) || list.length === 0) {
+    const total = Number(json?.total_income ?? json?.income ?? 0)
+    return {
+      enabled: total > 0,
+      total30d: total > 100 ? Number((total / 100).toFixed(2)) : total,
+      currency: 'CNY',
+      note: total > 0 ? '流量主 30 日收入' : '暂未检测到流量主收入',
+      daily: [],
+    }
+  }
+  let sum = 0
+  const daily = list.map((r) => {
+    const raw = Number(r.income ?? r.total_income ?? r.money ?? 0)
+    const yuan = raw > 1000 ? Number((raw / 100).toFixed(2)) : Number(raw.toFixed(2))
+    sum += yuan
+    return { date: String(r.date || r.ref_date || ''), amount: yuan }
+  })
+  return { enabled: true, total30d: Number(sum.toFixed(2)), currency: 'CNY', note: '微信流量主近 30 日收入', daily }
+}
+
 async function fetchWechatFromApi(token) {
   const now = new Date()
-  const begin = new Date(now.getTime() - 89 * 86400_000)
-  const beginDate = formatDate(begin)
+  const yesterday = new Date(now.getTime() - 86400_000)
+  const begin89 = new Date(now.getTime() - 89 * 86400_000)
+  const begin30 = new Date(now.getTime() - 30 * 86400_000)
+  const beginDate = formatDate(begin89)
+  const begin30Date = formatDate(begin30)
   const endDate = formatDate(now)
+  const yestDate = formatDate(yesterday)
 
   const publishUrl = `https://mp.weixin.qq.com/cgi-bin/appmsgpublish?sub=list&begin=0&count=20&query=&type=101_1&free_publish_type=1&sub_action=list_ex&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
   const analysisUrl = `https://mp.weixin.qq.com/misc/appmsganalysis?action=all&begin_date=${beginDate}&end_date=${endDate}&order_by=1&order_direction=2&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
-  const massUrl = `https://mp.weixin.qq.com/cgi-bin/newmasssendpage?count=10&begin=0&t=media/appmsg_list&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
+  const massUrl = `https://mp.weixin.qq.com/cgi-bin/newmasssendpage?count=20&begin=0&t=media/appmsg_list&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
+  const userAttrUrl = `https://mp.weixin.qq.com/misc/useranalysis?action=attr&begin_date=${yestDate}&end_date=${yestDate}&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
+  const userGrowthUrl = `https://mp.weixin.qq.com/misc/useranalysis?begin_date=${begin30Date}&end_date=${yestDate}&source=99999999&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
+  const incomeUrl = `https://mp.weixin.qq.com/promotion/publisher/publisher_stat?action=get_income&begin_date=${begin30Date}&end_date=${yestDate}&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
 
-  const [pubRes, anaRes, massRes] = await Promise.all([
+  const [pubRes, anaRes, massRes, attrRes, growthRes, incomeRes] = await Promise.all([
     fetch(publishUrl, { credentials: 'include' }),
     fetch(analysisUrl, { credentials: 'include' }),
     fetch(massUrl, { credentials: 'include' }).catch(() => null),
+    fetch(userAttrUrl, { credentials: 'include' }).catch(() => null),
+    fetch(userGrowthUrl, { credentials: 'include' }).catch(() => null),
+    fetch(incomeUrl, { credentials: 'include' }).catch(() => null),
   ])
 
   const pubJson = await pubRes.json().catch(() => null)
@@ -163,6 +236,10 @@ async function fetchWechatFromApi(token) {
   }
 
   const massJson = massRes ? await massRes.json().catch(() => null) : null
+  const attrJson = attrRes ? await attrRes.json().catch(() => null) : null
+  const growthJson = growthRes ? await growthRes.json().catch(() => null) : null
+  const incomeJson = incomeRes ? await incomeRes.json().catch(() => null) : null
+
   const pubParsed = parsePublishListJson(pubJson)
 
   const byTitle = new Map()
@@ -170,7 +247,7 @@ async function fetchWechatFromApi(token) {
     byTitle.set(item.title, item)
   }
 
-  // Merge newmasssendpage if it contains sent_list with stats
+  // Merge newmasssendpage sent_list stats
   const sentList = massJson?.sent_list || []
   for (const sent of sentList) {
     const infoList = sent?.appmsg_info || []
@@ -185,11 +262,13 @@ async function fetchWechatFromApi(token) {
       }
       byTitle.set(title, {
         ...existing,
-        views: pickNum(msg.read_num, existing.views),
-        likes: pickNum(msg.old_like_num, msg.like_num, existing.likes),
-        shares: pickNum(msg.share_num, existing.shares),
-        favorites: pickNum(msg.fav_num, existing.favorites),
+        views: pickNum(msg.read_num, msg.read_count, existing.views),
+        likes: pickNum(msg.old_like_num, msg.like_num, msg.praise_num, existing.likes),
+        shares: pickNum(msg.share_num, msg.forward_num, existing.shares),
+        favorites: pickNum(msg.fav_num, msg.collect_num, msg.add_to_fav_num, existing.favorites),
         comments: pickNum(msg.comment_num, existing.comments),
+        followers: pickNum(msg.follow_num, msg.new_follow_num, existing.followers),
+        completionRate: Number(msg.read_finish_rate ?? msg.finish_read_rate ?? existing.completionRate ?? 0),
       })
     }
   }
@@ -216,14 +295,28 @@ async function fetchWechatFromApi(token) {
     })
   }
 
+  const parsedAttr = parseUserAttr(attrJson)
+  const parsedGrowth = parseFollowerOverview(growthJson)
+  const audience = {
+    totalFollowers: parsedGrowth.totalFollowers,
+    netGain30d: parsedGrowth.netGain30d,
+    genders: parsedAttr.genders,
+    ages: parsedAttr.ages,
+    provinces: parsedAttr.provinces,
+  }
+  const revenue = parseRevenue(incomeJson)
+
   return {
     expired: false,
     items: [...byTitle.values()],
+    audience,
+    revenue,
     debugSchema: {
       at: new Date().toISOString(),
-      publishSample: pubParsed.sampleInfo,
-      analysisSample: anaParsed.sample,
-      massSample: massJson ? summarizeShape(massJson) : null,
+      massFirstAppmsg: sentList[0]?.appmsg_info?.[0] ? summarizeShape(sentList[0].appmsg_info[0], 0, 3) : null,
+      userAttrSample: attrJson ? summarizeShape(attrJson, 0, 4) : null,
+      userGrowthSample: growthJson ? summarizeShape(growthJson, 0, 4) : null,
+      incomeSample: incomeJson ? summarizeShape(incomeJson, 0, 3) : null,
       itemCount: byTitle.size,
     },
   }
@@ -260,11 +353,15 @@ async function syncWechat(source = 'extension') {
   let items = []
   let expired = false
   let debugSchema = null
+  let audience = null
+  let revenue = null
 
   try {
     const apiResult = await fetchWechatFromApi(token)
     expired = apiResult.expired
     items = apiResult.items
+    audience = apiResult.audience || null
+    revenue = apiResult.revenue || null
     debugSchema = apiResult.debugSchema || null
   }
   catch {
@@ -309,6 +406,8 @@ async function syncWechat(source = 'extension') {
     source,
     capturedAt: new Date().toISOString(),
     items,
+    audience,
+    revenue,
   }
 
   try {
@@ -319,12 +418,13 @@ async function syncWechat(source = 'extension') {
     }
     const result = await postToHub(settings.hubUrl, payload)
     const withViews = items.filter(i => Number(i.views || 0) > 0).length
+    const hasPersona = (audience?.genders?.length || audience?.ages?.length || audience?.provinces?.length) > 0
     const status = {
       ok: true,
       at: new Date().toISOString(),
       source,
       accepted: result.accepted,
-      message: `同步成功（v0.1.1）：写入 ${result.accepted} 篇，其中 ${withViews} 篇有阅读数`,
+      message: `同步成功（v0.2）：${result.accepted} 篇（${withViews} 篇有阅读）${hasPersona ? ' + 读者画像' : ''}`,
     }
     await chrome.storage.local.set({ lastSync: status, pendingPayloads: [] })
     await setBadge('OK', '#07c160')

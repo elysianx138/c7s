@@ -49,11 +49,13 @@ function toNumber(v, fallback = 0) {
 
 function emptyDb() {
   return {
-    version: 1,
+    version: 2,
     updatedAt: null,
     syncLogs: [],
     bindings: {}, // key: `${platform}:${platformArticleId}` -> articleSlug
-    snapshots: [], // { id, capturedAt, source, platform, platformArticleId, articleSlug, title, publishedAt, url, metrics: { views, impressions, ctr, likes, comments, shares, favorites, followers, completionRate, revenue } }
+    audienceByPlatform: {}, // platform -> { capturedAt, totalFollowers, netGain30d, genders: [], ages: [], provinces: [] }
+    revenueByPlatform: {}, // platform -> { capturedAt, enabled, total30d, currency, daily: [] }
+    snapshots: [], // { id, capturedAt, source, platform, platformArticleId, articleSlug, title, publishedAt, url, metrics }
   }
 }
 
@@ -73,6 +75,8 @@ export class AnalyticsStore {
         ...parsed,
         syncLogs: Array.isArray(parsed.syncLogs) ? parsed.syncLogs : [],
         bindings: parsed.bindings && typeof parsed.bindings === 'object' ? parsed.bindings : {},
+        audienceByPlatform: parsed.audienceByPlatform && typeof parsed.audienceByPlatform === 'object' ? parsed.audienceByPlatform : {},
+        revenueByPlatform: parsed.revenueByPlatform && typeof parsed.revenueByPlatform === 'object' ? parsed.revenueByPlatform : {},
         snapshots: Array.isArray(parsed.snapshots) ? parsed.snapshots : [],
       }
     }
@@ -158,14 +162,40 @@ export class AnalyticsStore {
       throw new Error(`Unsupported platform "${platform}". Expected one of: ${PLATFORMS.join(', ')}`)
     }
     const items = Array.isArray(payload.items) ? payload.items : []
-    if (items.length === 0) {
-      throw new Error('Payload contains no items')
+    const hasAudience = payload.audience && typeof payload.audience === 'object'
+    const hasRevenue = payload.revenue && typeof payload.revenue === 'object'
+    if (items.length === 0 && !hasAudience && !hasRevenue) {
+      throw new Error('Payload contains no items, audience, or revenue data')
     }
 
     const capturedAt = payload.capturedAt || new Date().toISOString()
     const source = String(payload.source || 'extension')
     const db = this.readDb()
     const localArticles = this.scanLocalArticles()
+
+    if (hasAudience) {
+      db.audienceByPlatform[platform] = {
+        capturedAt,
+        source,
+        totalFollowers: toNumber(payload.audience.totalFollowers),
+        netGain30d: Number(payload.audience.netGain30d || 0),
+        genders: Array.isArray(payload.audience.genders) ? payload.audience.genders : [],
+        ages: Array.isArray(payload.audience.ages) ? payload.audience.ages : [],
+        provinces: Array.isArray(payload.audience.provinces) ? payload.audience.provinces : [],
+      }
+    }
+
+    if (hasRevenue) {
+      db.revenueByPlatform[platform] = {
+        capturedAt,
+        source,
+        enabled: Boolean(payload.revenue.enabled),
+        total30d: Number(payload.revenue.total30d || 0),
+        currency: payload.revenue.currency || 'CNY',
+        note: payload.revenue.note || '',
+        daily: Array.isArray(payload.revenue.daily) ? payload.revenue.daily : [],
+      }
+    }
 
     let accepted = 0
     const matchedSlugs = []
@@ -284,6 +314,12 @@ export class AnalyticsStore {
     const db = this.readDb()
     db.snapshots = db.snapshots.filter(s => s.source !== 'demo')
     db.syncLogs = db.syncLogs.filter(l => l.source !== 'demo')
+    for (const p of Object.keys(db.audienceByPlatform)) {
+      if (db.audienceByPlatform[p]?.source === 'demo') delete db.audienceByPlatform[p]
+    }
+    for (const p of Object.keys(db.revenueByPlatform)) {
+      if (db.revenueByPlatform[p]?.source === 'demo') delete db.revenueByPlatform[p]
+    }
     this.writeDb(db)
     return { ok: true }
   }
@@ -450,6 +486,16 @@ export class AnalyticsStore {
     ]
 
     const hasDemoData = db.snapshots.some(s => s.source === 'demo')
+    const activePlatform = platform === 'all' ? 'wechat' : platform
+    const audience = db.audienceByPlatform[activePlatform] || null
+    const revenue = db.revenueByPlatform[activePlatform] || null
+
+    if (audience && audience.netGain30d && kpi.totalFollowers === 0) {
+      kpi.totalFollowers = audience.netGain30d
+    }
+    if (revenue && revenue.total30d && kpi.totalRevenue === 0) {
+      kpi.totalRevenue = Number(revenue.total30d.toFixed(2))
+    }
 
     return {
       updatedAt: db.updatedAt,
@@ -459,6 +505,8 @@ export class AnalyticsStore {
       kpi,
       trend,
       radar,
+      audience,
+      revenue,
       articles,
       syncLogs: db.syncLogs.slice(0, 12),
     }

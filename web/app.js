@@ -286,6 +286,75 @@ function renderTable(articles) {
   }).join('')
 }
 
+function renderDistBars(container, list, color = 'var(--primary)') {
+  if (!list || list.length === 0) {
+    container.innerHTML = '<div class="empty-state" style="padding:18px 8px">暂无画像数据，通过插件同步即可拉取</div>'
+    return
+  }
+  const maxR = Math.max(...list.map(i => i.ratio || 0), 0.01)
+  container.innerHTML = `<div class="dist-list">${list.map(item => `
+    <div class="dist-row">
+      <span>${escapeHtml(item.label)}</span>
+      <div class="dist-track"><div class="dist-fill" style="width:${Math.max(4, (item.ratio / maxR) * 100)}%;background:${color}"></div></div>
+      <span class="dist-val">${(item.ratio * 100).toFixed(1)}%</span>
+    </div>
+  `).join('')}</div>`
+}
+
+function renderPersonaAndRevenue(audience, revenue) {
+  const genderEl = $('#genderChart')
+  const ageEl = $('#ageChart')
+  const provEl = $('#provinceChart')
+  const followerBadge = $('#followerBadge')
+  const personaMeta = $('#personaMeta')
+  const revenueBadge = $('#revenueBadge')
+  const revenueMeta = $('#revenueMeta')
+
+  if (audience) {
+    const totalF = Number(audience.totalFollowers || 0)
+    const netF = Number(audience.netGain30d || 0)
+    followerBadge.textContent = totalF > 0
+      ? `粉丝 ${fmtNum(totalF)}${netF ? ` (${netF > 0 ? '+' : ''}${netF})` : ''}`
+      : `近30日净增 ${netF}`
+    personaMeta.textContent = `最近画像同步：${fmtTime(audience.capturedAt)}`
+
+    if (audience.genders && audience.genders.length > 0) {
+      const colors = { 男: '#3b82f6', 女: '#ec4899', 未知: '#94a3b8' }
+      const segs = audience.genders.map(g =>
+        `<div style="width:${(g.ratio * 100).toFixed(1)}%;background:${colors[g.label] || 'var(--primary)'}"></div>`,
+      ).join('')
+      const legends = audience.genders.map(g =>
+        `<span class="legend-item"><i class="dot" style="background:${colors[g.label] || 'var(--primary)'}"></i>${escapeHtml(g.label)} ${(g.ratio * 100).toFixed(1)}% (${fmtNum(g.count)})</span>`,
+      ).join('')
+      genderEl.innerHTML = `<div class="gender-bar">${segs}</div><div class="gender-legend">${legends}</div>`
+    }
+    else {
+      genderEl.innerHTML = '<div class="empty-state" style="padding:12px 0">暂无性别分布数据</div>'
+    }
+
+    renderDistBars(ageEl, audience.ages, 'var(--accent)')
+    renderDistBars(provEl, audience.provinces, 'var(--primary)')
+  }
+  else {
+    followerBadge.textContent = '粉丝 —'
+    personaMeta.textContent = '同步平台用户属性后自动展示'
+    genderEl.innerHTML = '<div class="empty-state" style="padding:12px 0">暂无性别分布数据</div>'
+    renderDistBars(ageEl, [])
+    renderDistBars(provEl, [])
+  }
+
+  if (revenue) {
+    revenueBadge.textContent = `近30日 ¥${Number(revenue.total30d || 0).toFixed(2)}`
+    revenueBadge.className = revenue.enabled ? 'badge badge-wechat' : 'badge badge-muted'
+    revenueMeta.textContent = revenue.note || '按平台原生变现/流量主接口拉取'
+  }
+  else {
+    revenueBadge.textContent = '¥0.00'
+    revenueBadge.className = 'badge badge-muted'
+    revenueMeta.textContent = '按平台原生变现/流量主接口拉取'
+  }
+}
+
 function renderAll(data) {
   state.data = data
   $('#kpiViews').textContent = fmtNum(data.kpi.totalViews)
@@ -303,6 +372,7 @@ function renderAll(data) {
   renderRadarChart(data.radar)
   renderBarChart(data.articles)
   renderSyncLogs(data.syncLogs)
+  renderPersonaAndRevenue(data.audience, data.revenue)
   renderTable(data.articles)
 
   // Populate manual modal select
