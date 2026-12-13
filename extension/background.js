@@ -138,11 +138,21 @@ function parseAnalysisResponse(rawText) {
 function normalizeDistList(arr, labelMap = null) {
   if (!Array.isArray(arr)) return []
   const items = arr.map((x) => {
-    const rawKey = String(x.name ?? x.attr_name ?? x.label ?? x.province ?? x.region ?? x.key ?? x.id ?? '未知')
+    const rawKey = String(
+      x.region?.region_name
+      ?? x.name
+      ?? x.attr_name
+      ?? x.label
+      ?? (typeof x.province === 'string' ? x.province : null)
+      ?? (typeof x.region === 'string' ? x.region : null)
+      ?? x.key
+      ?? x.id
+      ?? '未知',
+    )
     const label = (labelMap && labelMap[rawKey]) || rawKey
     const count = Number(x.count ?? x.user_count ?? x.value ?? x.user_cnt ?? x.cnt ?? x.num ?? 0)
     return { label, count: Number.isFinite(count) ? count : 0 }
-  }).filter(x => x.count > 0)
+  }).filter(x => x.count > 0 && x.label !== '[object Object]')
   const total = items.reduce((s, i) => s + i.count, 0) || 1
   return items
     .sort((a, b) => b.count - a.count)
@@ -162,9 +172,13 @@ function parseUserAttr(json) {
   const genderMap = { '1': '男', '2': '女', '0': '未知', male: '男', female: '女', unknown: '未知', 男: '男', 女: '女' }
   const genders = normalizeDistList(attrObj.genders || attrObj.gender, genderMap)
   const ages = normalizeDistList(attrObj.ages || attrObj.age)
-  // Aggregate regions by province if city-level or direct province-level
+
+  // Filter top-level provinces (parent_region_id === "-1") when nested region objects are present
   const rawRegions = attrObj.regions || attrObj.provinces || attrObj.province || []
-  const provinces = normalizeDistList(rawRegions).slice(0, 8)
+  const topLevelRegions = Array.isArray(rawRegions) && rawRegions.some(r => r?.region?.parent_region_id === '-1')
+    ? rawRegions.filter(r => r?.region?.parent_region_id === '-1')
+    : rawRegions
+  const provinces = normalizeDistList(topLevelRegions).slice(0, 8)
   return { genders, ages, provinces }
 }
 
@@ -206,6 +220,75 @@ function parseRevenue(json) {
   return { enabled: true, total30d: Number(sum.toFixed(2)), currency: 'CNY', note: '微信流量主近 30 日收入', daily }
 }
 
+function sleep(ms) {
+  return new Promise(r => setTimeout(r, ms))
+}
+
+async function fetchAllMassPages(token, maxPages = 6) {
+  const allSent = []
+  let totalCount = 0
+  for (let page = 0; page < maxPages; page++) {
+    const begin = page * 10
+    const url = `https://mp.weixin.qq.com/cgi-bin/newmasssendpage?count=10&begin=${begin}&t=media/appmsg_list&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
+    const res = await fetch(url, { credentials: 'include' }).catch(() => null)
+    const json = res ? await res.json().catch(() => null) : null
+    if (!json || json?.base_resp?.ret === 200003) break
+    totalCount = Number(json.total_count || totalCount)
+    const list = Array.isArray(json.sent_list) ? json.sent_list : []
+    if (list.length === 0) break
+    allSent.push(...list)
+    if (allSent.length >= totalCount || list.length < 10) break
+    await sleep(150)
+  }
+  return { sentList: allSent, totalCount }
+}
+
+async function fetchAllPublishPages(token, maxPages = 3) {
+  const allItems = []
+  let expired = false
+  for (let page = 0; page < maxPages; page++) {
+    const begin = page * 20
+    const url = `https://mp.weixin.qq.com/cgi-bin/appmsgpublish?sub=list&begin=${begin}&count=20&query=&type=101_1&free_publish_type=1&sub_action=list_ex&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
+    const res = await fetch(url, { credentials: 'include' }).catch(() => null)
+    const json = res ? await res.json().catch(() => null) : null
+    if (json?.base_resp?.ret === 200003) {
+      expired = true
+      break
+    }
+    const parsed = parsePublishListJson(json)
+    if (parsed.items.length === 0) break
+    allItems.push(...parsed.items)
+    if (parsed.items.length < 20) break
+    await sleep(150)
+  }
+  return { expired, items: allItems }
+}
+
+async function fetchWechatRevenue(token, beginDate, endDate) {
+  const candidates = [
+    `https://mp.weixin.qq.com/promotion/publisher/publisher_stat?action=biz_ads_stat&page=1&page_size=30&start_date=${beginDate}&end_date=${endDate}&slot=1&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`,
+    `https://mp.weixin.qq.com/promotion/publisher/publisher_stat?action=publisher_adpos_general&page=1&page_size=30&start_date=${beginDate}&end_date=${endDate}&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`,
+    `https://mp.weixin.qq.com/promotion/publisher/publisher_stat?action=stat_detail&start_date=${beginDate}&end_date=${endDate}&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`,
+  ]
+  const samples = {}
+  for (const url of candidates) {
+    const action = new URL(url).searchParams.get('action')
+    const res = await fetch(url, { credentials: 'include' }).catch(() => null)
+    const json = res ? await res.json().catch(() => null) : null
+    samples[action] = json ? summarizeShape(json, 0, 3) : null
+    if (json && (!json.base_resp || json.base_resp.ret === 0)) {
+      const parsed = parseRevenue(json)
+      if (parsed.enabled || parsed.daily.length > 0) {
+        return { revenue: parsed, samples }
+      }
+    }
+  }
+  return {
+    revenue: { enabled: false, total30d: 0, currency: 'CNY', note: '暂未匹配到流量主收入接口（已记录结构待校准）', daily: [] },
+    samples,
+  }
+}
+
 async function fetchWechatFromApi(token) {
   const now = new Date()
   const yesterday = new Date(now.getTime() - 86400_000)
@@ -216,47 +299,39 @@ async function fetchWechatFromApi(token) {
   const endDate = formatDate(now)
   const yestDate = formatDate(yesterday)
 
-  const publishUrl = `https://mp.weixin.qq.com/cgi-bin/appmsgpublish?sub=list&begin=0&count=20&query=&type=101_1&free_publish_type=1&sub_action=list_ex&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
-  const analysisUrl = `https://mp.weixin.qq.com/misc/appmsganalysis?action=all&begin_date=${beginDate}&end_date=${endDate}&order_by=1&order_direction=2&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
-  const massUrl = `https://mp.weixin.qq.com/cgi-bin/newmasssendpage?count=20&begin=0&t=media/appmsg_list&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
+  const analysisUrl = `https://mp.weixin.qq.com/misc/appmsganalysis?action=report&type=daily&begin_date=${begin30Date}&end_date=${yestDate}&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
   const userAttrUrl = `https://mp.weixin.qq.com/misc/useranalysis?action=attr&begin_date=${yestDate}&end_date=${yestDate}&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
   const userGrowthUrl = `https://mp.weixin.qq.com/misc/useranalysis?begin_date=${begin30Date}&end_date=${yestDate}&source=99999999&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
-  const incomeUrl = `https://mp.weixin.qq.com/promotion/publisher/publisher_stat?action=get_income&begin_date=${begin30Date}&end_date=${yestDate}&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
 
-  const [pubRes, anaRes, massRes, attrRes, growthRes, incomeRes] = await Promise.all([
-    fetch(publishUrl, { credentials: 'include' }),
-    fetch(analysisUrl, { credentials: 'include' }),
-    fetch(massUrl, { credentials: 'include' }).catch(() => null),
+  const [pubResult, massResult, anaRes, attrRes, growthRes, revResult] = await Promise.all([
+    fetchAllPublishPages(token, 3),
+    fetchAllMassPages(token, 6),
+    fetch(analysisUrl, { credentials: 'include' }).catch(() => null),
     fetch(userAttrUrl, { credentials: 'include' }).catch(() => null),
     fetch(userGrowthUrl, { credentials: 'include' }).catch(() => null),
-    fetch(incomeUrl, { credentials: 'include' }).catch(() => null),
+    fetchWechatRevenue(token, begin30Date, yestDate),
   ])
 
-  const pubJson = await pubRes.json().catch(() => null)
-  if (pubJson?.base_resp?.ret === 200003) {
+  if (pubResult.expired) {
     return { expired: true, items: [] }
   }
 
-  const anaText = await anaRes.text()
+  const anaText = anaRes ? await anaRes.text() : ''
   const anaParsed = parseAnalysisResponse(anaText)
   if (anaParsed.expired) {
     return { expired: true, items: [] }
   }
 
-  const massJson = massRes ? await massRes.json().catch(() => null) : null
   const attrJson = attrRes ? await attrRes.json().catch(() => null) : null
   const growthJson = growthRes ? await growthRes.json().catch(() => null) : null
-  const incomeJson = incomeRes ? await incomeRes.json().catch(() => null) : null
-
-  const pubParsed = parsePublishListJson(pubJson)
 
   const byTitle = new Map()
-  for (const item of pubParsed.items) {
+  for (const item of pubResult.items) {
     byTitle.set(item.title, item)
   }
 
-  // Merge newmasssendpage sent_list stats
-  const sentList = massJson?.sent_list || []
+  // Merge all paginated newmasssendpage sent_list stats
+  const sentList = massResult.sentList || []
   for (const sent of sentList) {
     const infoList = sent?.appmsg_info || []
     for (const msg of infoList) {
@@ -312,24 +387,18 @@ async function fetchWechatFromApi(token) {
     ages: parsedAttr.ages,
     provinces: parsedAttr.provinces,
   }
-  const revenue = parseRevenue(incomeJson)
 
   return {
     expired: false,
     items: [...byTitle.values()],
     audience,
-    revenue,
+    revenue: revResult.revenue,
     debugSchema: {
       at: new Date().toISOString(),
-      massFirstAppmsg: sentList[0]?.appmsg_info?.[0] ? summarizeShape(sentList[0].appmsg_info[0], 0, 3) : null,
-      portraitFirstItems: attrJson?.user_portrait?.list?.[0]
-        ? {
-            gender0: attrJson.user_portrait.list[0].genders?.[0] || null,
-            age0: attrJson.user_portrait.list[0].ages?.[0] || null,
-            region0: attrJson.user_portrait.list[0].regions?.[0] || null,
-          }
-        : null,
-      incomeSample: incomeJson ? summarizeShape(incomeJson, 0, 3) : null,
+      massTotalFetched: sentList.length,
+      massTotalCount: massResult.totalCount,
+      analysisSample: anaParsed.sample,
+      revenueSamples: revResult.samples,
       itemCount: byTitle.size,
     },
   }
