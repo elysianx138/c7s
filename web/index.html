@@ -12,7 +12,7 @@
       <div class="brand">
         <span class="brand-dot"></span>
         <span class="brand-name">c7s</span>
-        <span class="brand-tag">v0.1</span>
+        <span class="brand-tag">v0.2</span>
       </div>
       <nav class="platform-tabs" id="platformTabs" aria-label="平台筛选">
         <button class="tab active" data-platform="all">全部平台</button>
@@ -103,6 +103,40 @@
           <button class="btn btn-xs btn-ghost" id="btnRefresh">刷新</button>
         </div>
         <div class="sync-log-list" id="syncLogs"></div>
+      </article>
+    </section>
+
+    <!-- Audience Persona & Revenue Row -->
+    <section class="persona-grid">
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">读者画像 · 性别与年龄</h2>
+            <p class="card-desc" id="personaMeta">同步平台用户属性后自动展示</p>
+          </div>
+          <span class="badge badge-wechat" id="followerBadge">粉丝 —</span>
+        </div>
+        <div class="persona-body">
+          <div class="persona-block">
+            <div class="sub-label">性别分布</div>
+            <div id="genderChart"></div>
+          </div>
+          <div class="persona-block">
+            <div class="sub-label">年龄分布</div>
+            <div id="ageChart"></div>
+          </div>
+        </div>
+      </article>
+
+      <article class="card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">地域分布 Top 省份 &amp; 平台收入</h2>
+            <p class="card-desc" id="revenueMeta">按平台原生变现/流量主接口拉取</p>
+          </div>
+          <span class="badge badge-muted" id="revenueBadge">¥0.00</span>
+        </div>
+        <div id="provinceChart"></div>
       </article>
     </section>
 
