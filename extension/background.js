@@ -137,7 +137,7 @@ function parseAnalysisResponse(rawText) {
 
 async function fetchWechatFromApi(token) {
   const now = new Date()
-  const begin = new Date(now.getTime() - 29 * 86400_000)
+  const begin = new Date(now.getTime() - 89 * 86400_000)
   const beginDate = formatDate(begin)
   const endDate = formatDate(now)
 
@@ -318,12 +318,13 @@ async function syncWechat(source = 'extension') {
       await postToHub(settings.hubUrl, old)
     }
     const result = await postToHub(settings.hubUrl, payload)
+    const withViews = items.filter(i => Number(i.views || 0) > 0).length
     const status = {
       ok: true,
       at: new Date().toISOString(),
       source,
       accepted: result.accepted,
-      message: `同步成功：已写入 ${result.accepted} 篇公众号文章`,
+      message: `同步成功（v0.1.1）：写入 ${result.accepted} 篇，其中 ${withViews} 篇有阅读数`,
     }
     await chrome.storage.local.set({ lastSync: status, pendingPayloads: [] })
     await setBadge('OK', '#07c160')
