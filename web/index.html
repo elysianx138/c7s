@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>c7s · 创作者数据看板</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-dot"></span>
+        <span class="brand-name">c7s</span>
+        <span class="brand-tag">v0.1</span>
+      </div>
+      <nav class="platform-tabs" id="platformTabs" aria-label="平台筛选">
+        <button class="tab active" data-platform="all">全部平台</button>
+        <button class="tab" data-platform="wechat">微信公众号</button>
+        <button class="tab" data-platform="toutiao">今日头条</button>
+        <button class="tab" data-platform="sohu">搜狐号</button>
+      </nav>
+    </div>
+    <div class="topbar-right">
+      <span class="sync-status" id="syncStatus">就绪</span>
+      <button class="btn btn-ghost" id="btnDemo">加载示例数据</button>
+      <button class="btn btn-primary" id="btnManual">+ 手动录入</button>
+      <a class="btn btn-ghost" href="http://127.0.0.1:8800/?locale=zh-CN" target="_blank" rel="noreferrer">打开 Doocs</a>
+      <button class="btn btn-icon" id="btnTheme" title="切换浅色/暗色">◐</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- KPI Row -->
+    <section class="kpi-grid" id="kpiGrid">
+      <article class="card kpi-card">
+        <div class="kpi-label">总阅读量</div>
+        <div class="kpi-value" id="kpiViews">0</div>
+        <div class="kpi-sub" id="kpiTracked">已追踪 0 / 0 篇文章</div>
+      </article>
+      <article class="card kpi-card">
+        <div class="kpi-label">总互动量</div>
+        <div class="kpi-value" id="kpiInteractions">0</div>
+        <div class="kpi-sub" id="kpiShares">其中转发 0 次</div>
+      </article>
+      <article class="card kpi-card">
+        <div class="kpi-label">平均完读率</div>
+        <div class="kpi-value" id="kpiCompletion">0%</div>
+        <div class="kpi-sub">基于有完读率数据的文章</div>
+      </article>
+      <article class="card kpi-card">
+        <div class="kpi-label">累计涨粉</div>
+        <div class="kpi-value" id="kpiFollowers">0</div>
+        <div class="kpi-sub" id="kpiRevenue">预估收益 ¥0.00</div>
+      </article>
+    </section>
+
+    <!-- Charts Row 1: Trend Line + Radar -->
+    <section class="charts-grid-2">
+      <article class="card chart-card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">阅读与互动趋势</h2>
+            <p class="card-desc">按快照日期汇总（折线图）</p>
+          </div>
+          <div class="legend">
+            <span class="legend-item"><i class="dot dot-primary"></i>阅读量</span>
+            <span class="legend-item"><i class="dot dot-accent"></i>互动量</span>
+          </div>
+        </div>
+        <div class="chart-box" id="lineChart"></div>
+      </article>
+
+      <article class="card chart-card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">内容能力雷达</h2>
+            <p class="card-desc">六维健康度评估（0–100）</p>
+          </div>
+        </div>
+        <div class="chart-box chart-box-radar" id="radarChart"></div>
+      </article>
+    </section>
+
+    <!-- Charts Row 2: Bar Chart + Sync Logs -->
+    <section class="charts-grid-bar">
+      <article class="card chart-card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">单篇阅读排行</h2>
+            <p class="card-desc">横向对比各篇历史稿件表现（柱状图）</p>
+          </div>
+        </div>
+        <div class="chart-box" id="barChart"></div>
+      </article>
+
+      <article class="card chart-card">
+        <div class="card-head">
+          <div>
+            <h2 class="card-title">数据同步记录</h2>
+            <p class="card-desc">插件定时/手动拉取日志</p>
+          </div>
+          <button class="btn btn-xs btn-ghost" id="btnRefresh">刷新</button>
+        </div>
+        <div class="sync-log-list" id="syncLogs"></div>
+      </article>
+    </section>
+
+    <!-- Article Metrics Table -->
+    <section class="card table-card">
+      <div class="card-head">
+        <div>
+          <h2 class="card-title">文章数据明细</h2>
+          <p class="card-desc">自动关联本地 <code>articles/</code> 稿件，支持多平台指标汇总</p>
+        </div>
+        <div class="table-tools">
+          <input type="search" id="searchInput" class="input" placeholder="搜索文章标题..." />
+        </div>
+      </div>
+      <div class="table-wrap">
+        <table class="data-table">
+          <thead>
+            <tr>
+              <th>文章标题</th>
+              <th>平台状态</th>
+              <th class="num">阅读量</th>
+              <th class="num">点赞</th>
+              <th class="num">转发</th>
+              <th class="num">收藏</th>
+              <th class="num">完读率</th>
+              <th class="num">互动率</th>
+              <th>最近同步</th>
+            </tr>
+          </thead>
+          <tbody id="articleTableBody"></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <!-- Manual / Quick Ingest Modal -->
+  <div class="modal-backdrop hidden" id="manualModal">
+    <div class="modal">
+      <div class="modal-head">
+        <h3>手动录入文章数据</h3>
+        <button class="btn btn-icon" id="btnCloseModal">✕</button>
+      </div>
+      <form id="manualForm" class="modal-body">
+        <div class="form-row">
+          <label>平台
+            <select name="platform" class="input">
+              <option value="wechat">微信公众号</option>
+              <option value="toutiao">今日头条</option>
+              <option value="sohu">搜狐号</option>
+            </select>
+          </label>
+          <label>关联本地文章
+            <select name="articleSlug" id="manualArticleSelect" class="input"></select>
+          </label>
+        </div>
+        <div class="form-row">
+          <label>阅读量 <input type="number" name="views" class="input" min="0" value="0" required /></label>
+          <label>点赞 <input type="number" name="likes" class="input" min="0" value="0" /></label>
+          <label>转发 <input type="number" name="shares" class="input" min="0" value="0" /></label>
+        </div>
+        <div class="form-row">
+          <label>收藏 <input type="number" name="favorites" class="input" min="0" value="0" /></label>
+          <label>留言/评论 <input type="number" name="comments" class="input" min="0" value="0" /></label>
+          <label>涨粉 <input type="number" name="followers" class="input" min="0" value="0" /></label>
+        </div>
+        <div class="form-row">
+          <label>完读率 (0~100%) <input type="number" name="completionPct" class="input" min="0" max="100" step="0.1" value="0" /></label>
+          <label>收益 (元) <input type="number" name="revenue" class="input" min="0" step="0.01" value="0" /></label>
+        </div>
+        <div class="modal-foot">
+          <button type="button" class="btn btn-ghost" id="btnCancelModal">取消</button>
+          <button type="submit" class="btn btn-primary">保存快照</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <div class="tooltip hidden" id="chartTooltip"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

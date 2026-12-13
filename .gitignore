@@ -1,0 +1,6 @@
+# Keep personal analytics data and logs out of public Git repos
+data/
+local-logs/
+*.log
+.DS_Store
+Thumbs.db

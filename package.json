@@ -1,0 +1,20 @@
+{
+  "name": "c7s",
+  "version": "0.1.0",
+  "private": false,
+  "type": "module",
+  "license": "MIT",
+  "description": "c7s (Creator Analytics) — Local-first multi-platform creator analytics dashboard & browser sync extension. Built for the AI-agent era, pairing seamlessly with doocs/md.",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/elysianx138/c7s.git"
+  },
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "scripts": {
+    "start": "node server/index.mjs",
+    "start:bg": "node scripts/start-local.mjs",
+    "start:no-browser": "node scripts/start-local.mjs --no-browser"
+  }
+}

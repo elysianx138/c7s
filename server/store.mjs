@@ -1,0 +1,466 @@
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { basename, join, resolve } from 'node:path'
+
+export const PLATFORMS = ['wechat', 'toutiao', 'sohu']
+
+export const PLATFORM_LABELS = {
+  wechat: '微信公众号',
+  toutiao: '今日头条',
+  sohu: '搜狐号',
+}
+
+function normalizeTitle(text = '') {
+  return String(text)
+    .toLowerCase()
+    .replace(/[\s\p{P}\p{S}]+/gu, '')
+    .trim()
+}
+
+function diceSimilarity(a, b) {
+  const s1 = normalizeTitle(a)
+  const s2 = normalizeTitle(b)
+  if (!s1 || !s2) return 0
+  if (s1 === s2) return 1
+  if (s1.includes(s2) || s2.includes(s1)) {
+    return Math.min(s1.length, s2.length) / Math.max(s1.length, s2.length) * 0.95
+  }
+  if (s1.length < 2 || s2.length < 2) return 0
+  const bigrams = new Map()
+  for (let i = 0; i < s1.length - 1; i++) {
+    const bg = s1.slice(i, i + 2)
+    bigrams.set(bg, (bigrams.get(bg) || 0) + 1)
+  }
+  let matches = 0
+  for (let i = 0; i < s2.length - 1; i++) {
+    const bg = s2.slice(i, i + 2)
+    const count = bigrams.get(bg) || 0
+    if (count > 0) {
+      bigrams.set(bg, count - 1)
+      matches++
+    }
+  }
+  return (2 * matches) / (s1.length - 1 + s2.length - 1)
+}
+
+function toNumber(v, fallback = 0) {
+  const n = Number(v)
+  return Number.isFinite(n) && n >= 0 ? n : fallback
+}
+
+function emptyDb() {
+  return {
+    version: 1,
+    updatedAt: null,
+    syncLogs: [],
+    bindings: {}, // key: `${platform}:${platformArticleId}` -> articleSlug
+    snapshots: [], // { id, capturedAt, source, platform, platformArticleId, articleSlug, title, publishedAt, url, metrics: { views, impressions, ctr, likes, comments, shares, favorites, followers, completionRate, revenue } }
+  }
+}
+
+export class AnalyticsStore {
+  constructor({ articlesDir, dataFile }) {
+    this.articlesDir = resolve(articlesDir)
+    this.dataFile = resolve(dataFile)
+    mkdirSync(resolve(this.dataFile, '..'), { recursive: true })
+  }
+
+  readDb() {
+    if (!existsSync(this.dataFile)) return emptyDb()
+    try {
+      const parsed = JSON.parse(readFileSync(this.dataFile, 'utf8'))
+      return {
+        ...emptyDb(),
+        ...parsed,
+        syncLogs: Array.isArray(parsed.syncLogs) ? parsed.syncLogs : [],
+        bindings: parsed.bindings && typeof parsed.bindings === 'object' ? parsed.bindings : {},
+        snapshots: Array.isArray(parsed.snapshots) ? parsed.snapshots : [],
+      }
+    }
+    catch {
+      return emptyDb()
+    }
+  }
+
+  writeDb(db) {
+    db.updatedAt = new Date().toISOString()
+    const tempPath = `${this.dataFile}.tmp`
+    writeFileSync(tempPath, JSON.stringify(db, null, 2), 'utf8')
+    renameSync(tempPath, this.dataFile)
+  }
+
+  scanLocalArticles() {
+    if (!existsSync(this.articlesDir)) return []
+    const entries = readdirSync(this.articlesDir, { withFileTypes: true })
+    const articles = []
+    for (const entry of entries) {
+      if (!entry.isDirectory()) continue
+      const dirPath = join(this.articlesDir, entry.name)
+      const manifestPath = join(dirPath, 'article.json')
+      let title = entry.name
+      let imageCount = 0
+      let wordCount = 0
+      let updatedAt = statSync(dirPath).mtime.toISOString()
+
+      if (existsSync(manifestPath)) {
+        try {
+          const manifest = JSON.parse(readFileSync(manifestPath, 'utf8'))
+          if (manifest.title) title = manifest.title
+          if (Array.isArray(manifest.images)) imageCount = manifest.images.length
+          if (manifest.markdown) {
+            const mdPath = join(dirPath, manifest.markdown)
+            if (existsSync(mdPath)) {
+              const mdText = readFileSync(mdPath, 'utf8')
+              wordCount = mdText.replace(/\s+/g, '').length
+              updatedAt = statSync(mdPath).mtime.toISOString()
+            }
+          }
+        }
+        catch {}
+      }
+
+      articles.push({
+        slug: entry.name,
+        title,
+        imageCount,
+        wordCount,
+        updatedAt,
+        isLocal: true,
+      })
+    }
+    return articles.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+  }
+
+  matchArticleSlug(item, localArticles, bindings) {
+    const bindingKey = `${item.platform}:${item.platformArticleId}`
+    if (bindings[bindingKey]) return bindings[bindingKey]
+    if (item.articleSlug && localArticles.some(a => a.slug === item.articleSlug)) {
+      return item.articleSlug
+    }
+    let bestSlug = null
+    let bestScore = 0
+    for (const article of localArticles) {
+      const score = diceSimilarity(item.title, article.title)
+      if (score > bestScore) {
+        bestScore = score
+        bestSlug = article.slug
+      }
+    }
+    if (bestScore >= 0.55) return bestSlug
+    return `ext:${item.platform}:${item.platformArticleId}`
+  }
+
+  ingest(payload) {
+    if (!payload || typeof payload !== 'object') {
+      throw new Error('Invalid payload: expected JSON object')
+    }
+    const platform = String(payload.platform || 'wechat').toLowerCase()
+    if (!PLATFORMS.includes(platform)) {
+      throw new Error(`Unsupported platform "${platform}". Expected one of: ${PLATFORMS.join(', ')}`)
+    }
+    const items = Array.isArray(payload.items) ? payload.items : []
+    if (items.length === 0) {
+      throw new Error('Payload contains no items')
+    }
+
+    const capturedAt = payload.capturedAt || new Date().toISOString()
+    const source = String(payload.source || 'extension')
+    const db = this.readDb()
+    const localArticles = this.scanLocalArticles()
+
+    let accepted = 0
+    const matchedSlugs = []
+
+    for (const raw of items) {
+      if (!raw || !raw.title) continue
+      const platformArticleId = String(raw.platformArticleId || normalizeTitle(raw.title) || Date.now())
+      const articleSlug = this.matchArticleSlug(
+        { platform, platformArticleId, title: raw.title, articleSlug: raw.articleSlug },
+        localArticles,
+        db.bindings,
+      )
+      const metrics = {
+        views: toNumber(raw.views ?? raw.metrics?.views),
+        impressions: toNumber(raw.impressions ?? raw.metrics?.impressions),
+        ctr: toNumber(raw.ctr ?? raw.metrics?.ctr),
+        likes: toNumber(raw.likes ?? raw.metrics?.likes),
+        comments: toNumber(raw.comments ?? raw.metrics?.comments),
+        shares: toNumber(raw.shares ?? raw.metrics?.shares),
+        favorites: toNumber(raw.favorites ?? raw.metrics?.favorites),
+        followers: toNumber(raw.followers ?? raw.metrics?.followers),
+        completionRate: toNumber(raw.completionRate ?? raw.metrics?.completionRate),
+        revenue: toNumber(raw.revenue ?? raw.metrics?.revenue),
+      }
+
+      const snapshot = {
+        id: `${platform}_${platformArticleId}_${Date.now()}_${accepted}`,
+        capturedAt,
+        source,
+        platform,
+        platformArticleId,
+        articleSlug,
+        title: String(raw.title).trim(),
+        publishedAt: raw.publishedAt || capturedAt.slice(0, 10),
+        url: raw.url || '',
+        metrics,
+      }
+
+      db.snapshots.push(snapshot)
+      accepted++
+      matchedSlugs.push(articleSlug)
+    }
+
+    // Keep sync logs compact (last 100 entries)
+    db.syncLogs.unshift({
+      id: `sync_${Date.now()}`,
+      capturedAt,
+      platform,
+      source,
+      accepted,
+    })
+    db.syncLogs = db.syncLogs.slice(0, 100)
+
+    this.writeDb(db)
+    return { ok: true, platform, source, accepted, capturedAt, matchedSlugs }
+  }
+
+  bindArticle({ platform, platformArticleId, articleSlug }) {
+    const db = this.readDb()
+    const key = `${platform}:${platformArticleId}`
+    db.bindings[key] = articleSlug
+    for (const snap of db.snapshots) {
+      if (snap.platform === platform && snap.platformArticleId === platformArticleId) {
+        snap.articleSlug = articleSlug
+      }
+    }
+    this.writeDb(db)
+    return { ok: true, key, articleSlug }
+  }
+
+  seedDemoData() {
+    const localArticles = this.scanLocalArticles()
+    if (localArticles.length === 0) {
+      throw new Error('No local articles found in articles/ directory')
+    }
+    const now = Date.now()
+    const dayMs = 86400_000
+    const samples = localArticles.slice(0, 6)
+
+    // Create 7 days of historical snapshots for WeChat (primary) + light Toutiao/Sohu comparison
+    for (let d = 6; d >= 0; d--) {
+      const ts = new Date(now - d * dayMs).toISOString()
+      const growth = (7 - d) / 7
+      const wechatItems = samples.map((art, idx) => {
+        const base = [4200, 2950, 5600, 1850, 3400, 2300][idx % 6]
+        const views = Math.round(base * (0.28 + 0.72 * growth))
+        const shares = Math.round(views * (0.025 + (idx % 3) * 0.012))
+        const likes = Math.round(views * (0.042 + (idx % 2) * 0.015))
+        const favorites = Math.round(views * 0.031)
+        const comments = Math.round(views * 0.008)
+        const followers = Math.round(views * 0.014)
+        const completionRate = Number((0.46 + (idx % 4) * 0.07).toFixed(3))
+        return {
+          platformArticleId: `wx_demo_${idx + 1}`,
+          articleSlug: art.slug,
+          title: art.title,
+          publishedAt: new Date(now - (12 - idx) * dayMs).toISOString().slice(0, 10),
+          views,
+          impressions: Math.round(views * 3.8),
+          ctr: Number((1 / 3.8).toFixed(3)),
+          likes,
+          comments,
+          shares,
+          favorites,
+          followers,
+          completionRate,
+          revenue: Number((views * 0.0045).toFixed(2)),
+        }
+      })
+      this.ingest({ platform: 'wechat', source: 'demo', capturedAt: ts, items: wechatItems })
+    }
+    return { ok: true, seededArticles: samples.length, days: 7 }
+  }
+
+  clearDemoData() {
+    const db = this.readDb()
+    db.snapshots = db.snapshots.filter(s => s.source !== 'demo')
+    db.syncLogs = db.syncLogs.filter(l => l.source !== 'demo')
+    this.writeDb(db)
+    return { ok: true }
+  }
+
+  getDashboardSummary({ platform = 'all' } = {}) {
+    const db = this.readDb()
+    const localArticles = this.scanLocalArticles()
+    const filteredSnaps = platform === 'all'
+      ? db.snapshots
+      : db.snapshots.filter(s => s.platform === platform)
+
+    // Latest snapshot per (articleSlug, platform)
+    const latestMap = new Map()
+    for (const snap of filteredSnaps) {
+      const key = `${snap.articleSlug}::${snap.platform}`
+      const prev = latestMap.get(key)
+      if (!prev || snap.capturedAt >= prev.capturedAt) {
+        latestMap.set(key, snap)
+      }
+    }
+
+    // Build unified article table
+    const articleMap = new Map()
+    for (const art of localArticles) {
+      articleMap.set(art.slug, {
+        slug: art.slug,
+        title: art.title,
+        isLocal: true,
+        wordCount: art.wordCount,
+        imageCount: art.imageCount,
+        updatedAt: art.updatedAt,
+        platforms: {},
+        totals: { views: 0, likes: 0, comments: 0, shares: 0, favorites: 0, followers: 0, revenue: 0, completionRate: 0 },
+      })
+    }
+
+    for (const snap of latestMap.values()) {
+      if (!articleMap.has(snap.articleSlug)) {
+        articleMap.set(snap.articleSlug, {
+          slug: snap.articleSlug,
+          title: snap.title,
+          isLocal: false,
+          wordCount: 0,
+          imageCount: 0,
+          updatedAt: snap.capturedAt,
+          platforms: {},
+          totals: { views: 0, likes: 0, comments: 0, shares: 0, favorites: 0, followers: 0, revenue: 0, completionRate: 0 },
+        })
+      }
+      const row = articleMap.get(snap.articleSlug)
+      row.platforms[snap.platform] = {
+        platformArticleId: snap.platformArticleId,
+        title: snap.title,
+        publishedAt: snap.publishedAt,
+        capturedAt: snap.capturedAt,
+        source: snap.source,
+        url: snap.url,
+        metrics: snap.metrics,
+      }
+    }
+
+    const articles = []
+    for (const row of articleMap.values()) {
+      const pList = Object.values(row.platforms)
+      let compSum = 0
+      let compCount = 0
+      for (const p of pList) {
+        row.totals.views += p.metrics.views
+        row.totals.likes += p.metrics.likes
+        row.totals.comments += p.metrics.comments
+        row.totals.shares += p.metrics.shares
+        row.totals.favorites += p.metrics.favorites
+        row.totals.followers += p.metrics.followers
+        row.totals.revenue = Number((row.totals.revenue + p.metrics.revenue).toFixed(2))
+        if (p.metrics.completionRate > 0) {
+          compSum += p.metrics.completionRate
+          compCount++
+        }
+      }
+      row.totals.completionRate = compCount > 0 ? Number((compSum / compCount).toFixed(3)) : 0
+      row.interactions = row.totals.likes + row.totals.comments + row.totals.shares + row.totals.favorites
+      row.interactionRate = row.totals.views > 0 ? Number((row.interactions / row.totals.views).toFixed(4)) : 0
+      articles.push(row)
+    }
+
+    articles.sort((a, b) => b.totals.views - a.totals.views || b.updatedAt.localeCompare(a.updatedAt))
+
+    // KPI totals
+    const kpi = {
+      articleCount: articles.length,
+      trackedCount: articles.filter(a => Object.keys(a.platforms).length > 0).length,
+      totalViews: 0,
+      totalInteractions: 0,
+      totalShares: 0,
+      totalFollowers: 0,
+      totalRevenue: 0,
+      avgCompletionRate: 0,
+    }
+    let compSum = 0
+    let compCount = 0
+    for (const a of articles) {
+      kpi.totalViews += a.totals.views
+      kpi.totalInteractions += a.interactions
+      kpi.totalShares += a.totals.shares
+      kpi.totalFollowers += a.totals.followers
+      kpi.totalRevenue = Number((kpi.totalRevenue + a.totals.revenue).toFixed(2))
+      if (a.totals.completionRate > 0) {
+        compSum += a.totals.completionRate
+        compCount++
+      }
+    }
+    kpi.avgCompletionRate = compCount > 0 ? Number((compSum / compCount).toFixed(3)) : 0
+
+    // Trend series by day (using latest snapshot per article+platform on each day)
+    const dayBucket = new Map()
+    for (const snap of filteredSnaps) {
+      const day = snap.capturedAt.slice(0, 10)
+      if (!dayBucket.has(day)) dayBucket.set(day, new Map())
+      const key = `${snap.articleSlug}::${snap.platform}`
+      const prev = dayBucket.get(day).get(key)
+      if (!prev || snap.capturedAt >= prev.capturedAt) {
+        dayBucket.get(day).set(key, snap)
+      }
+    }
+    const trend = [...dayBucket.entries()]
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(-14)
+      .map(([date, snapMap]) => {
+        let views = 0
+        let interactions = 0
+        let shares = 0
+        for (const s of snapMap.values()) {
+          views += s.metrics.views
+          shares += s.metrics.shares
+          interactions += s.metrics.likes + s.metrics.comments + s.metrics.shares + s.metrics.favorites
+        }
+        return { date, views, interactions, shares }
+      })
+
+    // Radar dimensions (normalized 0-100 across tracked articles for intuitive diagnosis)
+    const tracked = articles.filter(a => a.totals.views > 0)
+    const avgViews = tracked.length ? kpi.totalViews / tracked.length : 0
+    const avgInteractionRate = tracked.length
+      ? tracked.reduce((acc, a) => acc + a.interactionRate, 0) / tracked.length
+      : 0
+    const avgShareRate = tracked.length
+      ? tracked.reduce((acc, a) => acc + (a.totals.views ? a.totals.shares / a.totals.views : 0), 0) / tracked.length
+      : 0
+    const avgFollowRate = tracked.length
+      ? tracked.reduce((acc, a) => acc + (a.totals.views ? a.totals.followers / a.totals.views : 0), 0) / tracked.length
+      : 0
+    const avgFavRate = tracked.length
+      ? tracked.reduce((acc, a) => acc + (a.totals.views ? a.totals.favorites / a.totals.views : 0), 0) / tracked.length
+      : 0
+
+    const clamp100 = v => Math.max(0, Math.min(100, Math.round(v)))
+    const radar = [
+      { key: 'reach', label: '阅读触达', value: clamp100((avgViews / 5000) * 100), raw: `${Math.round(avgViews)} 均读` },
+      { key: 'completion', label: '完读留存', value: clamp100((kpi.avgCompletionRate / 0.75) * 100), raw: `${(kpi.avgCompletionRate * 100).toFixed(1)}%` },
+      { key: 'interaction', label: '互动热度', value: clamp100((avgInteractionRate / 0.12) * 100), raw: `${(avgInteractionRate * 100).toFixed(1)}%` },
+      { key: 'share', label: '转发传播', value: clamp100((avgShareRate / 0.05) * 100), raw: `${(avgShareRate * 100).toFixed(1)}%` },
+      { key: 'favorite', label: '收藏价值', value: clamp100((avgFavRate / 0.05) * 100), raw: `${(avgFavRate * 100).toFixed(1)}%` },
+      { key: 'growth', label: '涨粉转化', value: clamp100((avgFollowRate / 0.025) * 100), raw: `${(avgFollowRate * 100).toFixed(2)}%` },
+    ]
+
+    const hasDemoData = db.snapshots.some(s => s.source === 'demo')
+
+    return {
+      updatedAt: db.updatedAt,
+      platform,
+      platforms: PLATFORM_LABELS,
+      hasDemoData,
+      kpi,
+      trend,
+      radar,
+      articles,
+      syncLogs: db.syncLogs.slice(0, 12),
+    }
+  }
+}

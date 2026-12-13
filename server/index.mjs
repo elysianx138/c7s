@@ -1,0 +1,141 @@
+import { createServer } from 'node:http'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { extname, join, normalize, resolve } from 'node:path'
+import { fileURLToPath } from 'node:url'
+import { AnalyticsStore } from './store.mjs'
+
+const hubRoot = fileURLToPath(new URL('../', import.meta.url))
+const workspaceRoot = resolve(hubRoot, '..')
+const webDir = resolve(hubRoot, 'web')
+const port = Number(process.env.ANALYTICS_PORT || 8810)
+const host = '127.0.0.1'
+
+const store = new AnalyticsStore({
+  articlesDir: process.env.ARTICLES_DIR || join(workspaceRoot, 'articles'),
+  dataFile: process.env.ANALYTICS_DB || join(hubRoot, 'data', 'metrics.json'),
+})
+
+const MIME = {
+  '.html': 'text/html; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.png': 'image/png',
+  '.ico': 'image/x-icon',
+}
+
+function sendJson(res, status, data) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
+    'Access-Control-Allow-Origin': '*',
+    'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+    'Access-Control-Allow-Headers': 'Content-Type',
+    'Cache-Control': 'no-store',
+  })
+  res.end(JSON.stringify(data))
+}
+
+function readJsonBody(req) {
+  return new Promise((resolveBody, rejectBody) => {
+    let raw = ''
+    req.on('data', (chunk) => {
+      raw += chunk
+      if (raw.length > 5 * 1024 * 1024) {
+        rejectBody(new Error('Request body too large'))
+        req.destroy()
+      }
+    })
+    req.on('end', () => {
+      if (!raw.trim()) return resolveBody({})
+      try {
+        resolveBody(JSON.parse(raw))
+      }
+      catch {
+        rejectBody(new Error('Invalid JSON body'))
+      }
+    })
+    req.on('error', rejectBody)
+  })
+}
+
+const server = createServer(async (req, res) => {
+  const url = new URL(req.url || '/', `http://${host}:${port}`)
+  const { pathname } = url
+
+  if (req.method === 'OPTIONS') {
+    res.writeHead(204, {
+      'Access-Control-Allow-Origin': '*',
+      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
+      'Access-Control-Allow-Headers': 'Content-Type',
+    })
+    return res.end()
+  }
+
+  try {
+    if (pathname === '/api/health' && req.method === 'GET') {
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*' })
+      return res.end('doocs-analytics-hub')
+    }
+
+    if (pathname === '/api/dashboard' && req.method === 'GET') {
+      const platform = url.searchParams.get('platform') || 'all'
+      return sendJson(res, 200, store.getDashboardSummary({ platform }))
+    }
+
+    if (pathname === '/api/articles' && req.method === 'GET') {
+      return sendJson(res, 200, { articles: store.scanLocalArticles() })
+    }
+
+    if (pathname === '/api/ingest' && req.method === 'POST') {
+      const body = await readJsonBody(req)
+      const result = store.ingest(body)
+      return sendJson(res, 200, result)
+    }
+
+    if (pathname === '/api/bind' && req.method === 'POST') {
+      const body = await readJsonBody(req)
+      if (!body.platform || !body.platformArticleId || !body.articleSlug) {
+        return sendJson(res, 400, { ok: false, error: 'Missing platform, platformArticleId, or articleSlug' })
+      }
+      return sendJson(res, 200, store.bindArticle(body))
+    }
+
+    if (pathname === '/api/demo/seed' && req.method === 'POST') {
+      return sendJson(res, 200, store.seedDemoData())
+    }
+
+    if (pathname === '/api/demo/clear' && req.method === 'POST') {
+      return sendJson(res, 200, store.clearDemoData())
+    }
+
+    if (pathname === '/api/debug-schema' && req.method === 'POST') {
+      const body = await readJsonBody(req)
+      const dataDir = join(hubRoot, 'data')
+      mkdirSync(dataDir, { recursive: true })
+      writeFileSync(join(dataDir, 'last-wechat-schema.json'), JSON.stringify(body, null, 2), 'utf8')
+      return sendJson(res, 200, { ok: true })
+    }
+
+    // Serve static dashboard frontend
+    const safePath = normalize(pathname === '/' ? '/index.html' : pathname).replace(/^(\.\.(\/|\\|$))+/, '')
+    const filePath = join(webDir, safePath)
+    if (filePath.startsWith(webDir) && existsSync(filePath)) {
+      const ext = extname(filePath)
+      res.writeHead(200, {
+        'Content-Type': MIME[ext] || 'application/octet-stream',
+        'Cache-Control': 'no-cache',
+      })
+      return res.end(readFileSync(filePath))
+    }
+
+    sendJson(res, 404, { ok: false, error: 'Not found' })
+  }
+  catch (err) {
+    sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) })
+  }
+})
+
+server.listen(port, host, () => {
+  console.log(`[analytics-hub] running at http://${host}:${port}/`)
+})

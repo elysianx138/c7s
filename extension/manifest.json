@@ -1,0 +1,34 @@
+{
+  "manifest_version": 3,
+  "name": "c7s Sync",
+  "version": "0.1.0",
+  "description": "c7s 创作者数据同步插件：将公众号等平台后台文章数据一键或定时同步到本地 c7s 看板（纯本地运行，不经过第三方服务器）",
+  "permissions": [
+    "storage",
+    "alarms",
+    "tabs"
+  ],
+  "host_permissions": [
+    "https://mp.weixin.qq.com/*",
+    "http://127.0.0.1:8810/*"
+  ],
+  "background": {
+    "service_worker": "background.js",
+    "type": "module"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://mp.weixin.qq.com/*"
+      ],
+      "js": [
+        "content-wechat.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ],
+  "action": {
+    "default_title": "c7s Sync",
+    "default_popup": "popup.html"
+  }
+}

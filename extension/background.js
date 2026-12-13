@@ -1,0 +1,384 @@
+const DEFAULT_HUB_URL = 'http://127.0.0.1:8810'
+const ALARM_NAME = 'doocs-wechat-sync'
+
+function formatDate(d) {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+async function getSettings() {
+  const res = await chrome.storage.local.get({
+    hubUrl: DEFAULT_HUB_URL,
+    intervalMinutes: 60,
+    wechatToken: '',
+    wechatTokenUpdatedAt: null,
+    lastSync: null,
+    pendingPayloads: [],
+  })
+  return res
+}
+
+async function resolveWechatToken() {
+  // 1. Check any open WeChat MP tab first for the freshest token
+  const tabs = await chrome.tabs.query({ url: 'https://mp.weixin.qq.com/*' })
+  for (const tab of tabs) {
+    if (tab.url) {
+      const token = new URL(tab.url).searchParams.get('token')
+      if (token && /^\d+$/.test(token)) {
+        await chrome.storage.local.set({ wechatToken: token, wechatTokenUpdatedAt: new Date().toISOString() })
+        return { token, tabId: tab.id }
+      }
+    }
+  }
+  // 2. Fallback to stored token
+  const { wechatToken } = await getSettings()
+  return { token: wechatToken || '', tabId: tabs[0]?.id || null }
+}
+
+function pickNum(...vals) {
+  for (const v of vals) {
+    const n = Number(v)
+    if (Number.isFinite(n) && n > 0) return n
+  }
+  return 0
+}
+
+function summarizeShape(obj, depth = 0) {
+  if (obj === null || obj === undefined) return typeof obj
+  if (typeof obj !== 'object') return typeof obj === 'string' ? `string(${obj.length})` : obj
+  if (depth >= 3) return Array.isArray(obj) ? `Array(${obj.length})` : 'Object'
+  if (Array.isArray(obj)) {
+    return obj.length > 0 ? [summarizeShape(obj[0], depth + 1), `...len=${obj.length}`] : []
+  }
+  const out = {}
+  for (const [k, v] of Object.entries(obj).slice(0, 40)) {
+    out[k] = summarizeShape(v, depth + 1)
+  }
+  return out
+}
+
+function parsePublishListJson(data) {
+  const items = []
+  let sampleInfo = null
+  if (!data || !data.publish_page) return { items, sampleInfo }
+  let page
+  try {
+    page = typeof data.publish_page === 'string' ? JSON.parse(data.publish_page) : data.publish_page
+  }
+  catch {
+    return { items, sampleInfo }
+  }
+  const list = Array.isArray(page.publish_list) ? page.publish_list : []
+  for (const entry of list) {
+    let info
+    try {
+      info = typeof entry.publish_info === 'string' ? JSON.parse(entry.publish_info) : entry.publish_info
+    }
+    catch {
+      continue
+    }
+    if (!sampleInfo && info) sampleInfo = summarizeShape(info)
+    const appmsgex = Array.isArray(info?.appmsgex) ? info.appmsgex : []
+    const sentResults = Array.isArray(info?.sent_info?.sent_results) ? info.sent_info.sent_results : []
+    for (let i = 0; i < appmsgex.length; i++) {
+      const msg = appmsgex[i]
+      if (!msg?.title) continue
+      const stat = msg.appmsg_stat || msg.stat || sentResults[i] || {}
+      const publishedAt = (msg.create_time || msg.update_time || info?.sent_info?.time)
+        ? new Date(Number(msg.create_time || msg.update_time || info.sent_info.time) * 1000).toISOString().slice(0, 10)
+        : new Date().toISOString().slice(0, 10)
+      items.push({
+        platformArticleId: String(msg.appmsgid || msg.aid || msg.title),
+        title: msg.title,
+        publishedAt,
+        url: msg.link || msg.content_url || '',
+        views: pickNum(msg.read_num, msg.read_pv, stat.read_num, stat.read_count, msg.int_page_read_count),
+        likes: pickNum(msg.old_like_num, msg.like_num, msg.like_cnt, stat.old_like_num, stat.like_num),
+        shares: pickNum(msg.share_num, msg.share_pv, stat.share_num, stat.share_count),
+        favorites: pickNum(msg.fav_num, msg.collect_num, stat.fav_num, stat.add_to_fav_count),
+        comments: pickNum(msg.comment_num, msg.comment_cnt, stat.comment_num),
+      })
+    }
+  }
+  return { items, sampleInfo }
+}
+
+function parseAnalysisResponse(rawText) {
+  // WeChat appmsganalysis returns JSON when f=json&ajax=1, or HTML with window.cgiData
+  try {
+    const json = JSON.parse(rawText)
+    if (json?.base_resp?.ret === 200003) {
+      return { expired: true, list: [], sample: summarizeShape(json) }
+    }
+    const list = json?.total_article_data?.list
+      || json?.data?.list
+      || json?.data_list
+      || json?.list
+      || []
+    return { expired: false, list: Array.isArray(list) ? list : [], sample: summarizeShape(json) }
+  }
+  catch {
+    const match = rawText.match(/total_article_data\s*[:=]\s*(\{[\s\S]*?\})\s*[;,]/m)
+    if (match) {
+      try {
+        const parsed = JSON.parse(match[1])
+        return { expired: false, list: Array.isArray(parsed.list) ? parsed.list : [], sample: summarizeShape(parsed) }
+      }
+      catch {}
+    }
+    if (rawText.includes('loginpage') || rawText.includes('请重新登录')) {
+      return { expired: true, list: [], sample: 'loginpage_html' }
+    }
+    return { expired: false, list: [], sample: `html(${rawText.length})` }
+  }
+}
+
+async function fetchWechatFromApi(token) {
+  const now = new Date()
+  const begin = new Date(now.getTime() - 29 * 86400_000)
+  const beginDate = formatDate(begin)
+  const endDate = formatDate(now)
+
+  const publishUrl = `https://mp.weixin.qq.com/cgi-bin/appmsgpublish?sub=list&begin=0&count=20&query=&type=101_1&free_publish_type=1&sub_action=list_ex&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
+  const analysisUrl = `https://mp.weixin.qq.com/misc/appmsganalysis?action=all&begin_date=${beginDate}&end_date=${endDate}&order_by=1&order_direction=2&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
+  const massUrl = `https://mp.weixin.qq.com/cgi-bin/newmasssendpage?count=10&begin=0&t=media/appmsg_list&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
+
+  const [pubRes, anaRes, massRes] = await Promise.all([
+    fetch(publishUrl, { credentials: 'include' }),
+    fetch(analysisUrl, { credentials: 'include' }),
+    fetch(massUrl, { credentials: 'include' }).catch(() => null),
+  ])
+
+  const pubJson = await pubRes.json().catch(() => null)
+  if (pubJson?.base_resp?.ret === 200003) {
+    return { expired: true, items: [] }
+  }
+
+  const anaText = await anaRes.text()
+  const anaParsed = parseAnalysisResponse(anaText)
+  if (anaParsed.expired) {
+    return { expired: true, items: [] }
+  }
+
+  const massJson = massRes ? await massRes.json().catch(() => null) : null
+  const pubParsed = parsePublishListJson(pubJson)
+
+  const byTitle = new Map()
+  for (const item of pubParsed.items) {
+    byTitle.set(item.title, item)
+  }
+
+  // Merge newmasssendpage if it contains sent_list with stats
+  const sentList = massJson?.sent_list || []
+  for (const sent of sentList) {
+    const infoList = sent?.appmsg_info || []
+    for (const msg of infoList) {
+      const title = String(msg?.title || '').trim()
+      if (!title) continue
+      const existing = byTitle.get(title) || {
+        platformArticleId: String(msg.appmsgid || title),
+        title,
+        publishedAt: sent.sent_time ? new Date(Number(sent.sent_time) * 1000).toISOString().slice(0, 10) : endDate,
+        url: msg.content_url || '',
+      }
+      byTitle.set(title, {
+        ...existing,
+        views: pickNum(msg.read_num, existing.views),
+        likes: pickNum(msg.old_like_num, msg.like_num, existing.likes),
+        shares: pickNum(msg.share_num, existing.shares),
+        favorites: pickNum(msg.fav_num, existing.favorites),
+        comments: pickNum(msg.comment_num, existing.comments),
+      })
+    }
+  }
+
+  for (const row of anaParsed.list) {
+    const title = String(row.title || '').trim()
+    if (!title) continue
+    const existing = byTitle.get(title) || {
+      platformArticleId: String(row.msgid || row.msg_id || title),
+      title,
+      publishedAt: row.ref_date || endDate,
+      url: '',
+    }
+    byTitle.set(title, {
+      ...existing,
+      platformArticleId: String(row.msgid || row.msg_id || existing.platformArticleId),
+      views: pickNum(row.int_page_read_count, row.int_page_read_user, row.read_num, row.read_pv, existing.views),
+      shares: pickNum(row.share_count, row.share_user, row.share_pv, existing.shares),
+      favorites: pickNum(row.add_to_fav_count, row.add_to_fav_user, existing.favorites),
+      likes: pickNum(row.like_num, row.old_like_num, row.like_cnt, existing.likes),
+      comments: pickNum(row.comment_count, row.comment_num, existing.comments),
+      followers: pickNum(row.follow_user, row.new_follow_user, existing.followers),
+      completionRate: Number(row.read_finish_rate ?? row.finished_read_pv_ratio ?? existing.completionRate ?? 0),
+    })
+  }
+
+  return {
+    expired: false,
+    items: [...byTitle.values()],
+    debugSchema: {
+      at: new Date().toISOString(),
+      publishSample: pubParsed.sampleInfo,
+      analysisSample: anaParsed.sample,
+      massSample: massJson ? summarizeShape(massJson) : null,
+      itemCount: byTitle.size,
+    },
+  }
+}
+
+async function postToHub(hubUrl, payload) {
+  const res = await fetch(`${hubUrl.replace(/\/$/, '')}/api/ingest`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  })
+  if (!res.ok) {
+    throw new Error(`看板返回状态 ${res.status}`)
+  }
+  return await res.json()
+}
+
+async function setBadge(text, color) {
+  await chrome.action.setBadgeText({ text })
+  if (color) await chrome.action.setBadgeBackgroundColor({ color })
+}
+
+async function syncWechat(source = 'extension') {
+  const settings = await getSettings()
+  const { token, tabId } = await resolveWechatToken()
+
+  if (!token) {
+    const status = { ok: false, at: new Date().toISOString(), source, message: '未检测到公众号登录 token，请先打开并登录 mp.weixin.qq.com' }
+    await chrome.storage.local.set({ lastSync: status })
+    await setBadge('!', '#f59e0b')
+    return status
+  }
+
+  let items = []
+  let expired = false
+  let debugSchema = null
+
+  try {
+    const apiResult = await fetchWechatFromApi(token)
+    expired = apiResult.expired
+    items = apiResult.items
+    debugSchema = apiResult.debugSchema || null
+  }
+  catch {
+    items = []
+  }
+
+  if (debugSchema) {
+    fetch(`${settings.hubUrl.replace(/\/$/, '')}/api/debug-schema`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(debugSchema),
+    }).catch(() => {})
+  }
+
+  if (expired) {
+    const status = { ok: false, at: new Date().toISOString(), source, message: '公众号登录态已过期，请刷新 mp.weixin.qq.com 重新登录' }
+    await chrome.storage.local.set({ lastSync: status })
+    await setBadge('!', '#ef4444')
+    return status
+  }
+
+  // Fallback to DOM scraping on open WeChat MP tab if API returned 0 items
+  if (items.length === 0 && tabId) {
+    try {
+      const domRes = await chrome.tabs.sendMessage(tabId, { type: 'SCRAPE_WECHAT_DOM' })
+      if (domRes?.ok && Array.isArray(domRes.items)) {
+        items = domRes.items
+      }
+    }
+    catch {}
+  }
+
+  if (items.length === 0) {
+    const status = { ok: false, at: new Date().toISOString(), source, message: '未获取到文章数据，请先打开公众号「发表记录」或「内容分析」页面再试' }
+    await chrome.storage.local.set({ lastSync: status })
+    await setBadge('0', '#64748b')
+    return status
+  }
+
+  const payload = {
+    platform: 'wechat',
+    source,
+    capturedAt: new Date().toISOString(),
+    items,
+  }
+
+  try {
+    // Flush any previously queued payloads first
+    const queue = Array.isArray(settings.pendingPayloads) ? settings.pendingPayloads : []
+    for (const old of queue) {
+      await postToHub(settings.hubUrl, old)
+    }
+    const result = await postToHub(settings.hubUrl, payload)
+    const status = {
+      ok: true,
+      at: new Date().toISOString(),
+      source,
+      accepted: result.accepted,
+      message: `同步成功：已写入 ${result.accepted} 篇公众号文章`,
+    }
+    await chrome.storage.local.set({ lastSync: status, pendingPayloads: [] })
+    await setBadge('OK', '#07c160')
+    return status
+  }
+  catch {
+    const nextQueue = [...(settings.pendingPayloads || []).slice(-4), payload]
+    const status = {
+      ok: false,
+      at: new Date().toISOString(),
+      source,
+      message: `已抓取 ${items.length} 篇，但本地看板 (${settings.hubUrl}) 未启动，已暂存待补传`,
+    }
+    await chrome.storage.local.set({ lastSync: status, pendingPayloads: nextQueue })
+    await setBadge('OFF', '#f59e0b')
+    return status
+  }
+}
+
+async function applySchedule(intervalMinutes) {
+  await chrome.alarms.clear(ALARM_NAME)
+  const mins = Number(intervalMinutes || 0)
+  await chrome.storage.local.set({ intervalMinutes: mins })
+  if (mins > 0) {
+    chrome.alarms.create(ALARM_NAME, { periodInMinutes: mins })
+  }
+}
+
+chrome.runtime.onInstalled.addListener(async () => {
+  const { intervalMinutes } = await getSettings()
+  await applySchedule(intervalMinutes)
+})
+
+chrome.alarms.onAlarm.addListener((alarm) => {
+  if (alarm.name === ALARM_NAME) {
+    syncWechat('schedule')
+  }
+})
+
+chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+  if (msg?.type === 'SYNC_NOW') {
+    syncWechat('extension').then(sendResponse)
+    return true
+  }
+  if (msg?.type === 'SET_SCHEDULE') {
+    applySchedule(msg.intervalMinutes).then(() => sendResponse({ ok: true }))
+    return true
+  }
+  if (msg?.type === 'GET_STATUS') {
+    Promise.all([getSettings(), resolveWechatToken()]).then(([settings, resolved]) => {
+      sendResponse({
+        ...settings,
+        hasToken: Boolean(resolved.token),
+      })
+    })
+    return true
+  }
+})
