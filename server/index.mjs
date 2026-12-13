@@ -117,6 +117,26 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, { ok: true })
     }
 
+    if (pathname === '/api/debug-capture' && req.method === 'POST') {
+      const body = await readJsonBody(req)
+      const dataDir = join(hubRoot, 'data')
+      mkdirSync(dataDir, { recursive: true })
+      const captureFile = join(dataDir, 'last-wechat-capture.json')
+      let entries = []
+      if (existsSync(captureFile)) {
+        try {
+          const parsed = JSON.parse(readFileSync(captureFile, 'utf8'))
+          if (Array.isArray(parsed)) entries = parsed
+        }
+        catch {}
+      }
+      entries = entries.filter(e => e?.urlKey !== body?.urlKey)
+      entries.unshift({ at: new Date().toISOString(), ...body })
+      entries = entries.slice(0, 30)
+      writeFileSync(captureFile, JSON.stringify(entries, null, 2), 'utf8')
+      return sendJson(res, 200, { ok: true, count: entries.length })
+    }
+
     // Serve static dashboard frontend
     const safePath = normalize(pathname === '/' ? '/index.html' : pathname).replace(/^(\.\.(\/|\\|$))+/, '')
     const filePath = join(webDir, safePath)

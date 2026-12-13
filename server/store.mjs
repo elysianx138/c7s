@@ -42,6 +42,14 @@ function diceSimilarity(a, b) {
   return (2 * matches) / (s1.length - 1 + s2.length - 1)
 }
 
+function normalizePlatformArticleId(platform, rawId) {
+  const s = String(rawId || '').trim()
+  if (platform === 'wechat' && /^\d+_1$/.test(s)) {
+    return s.slice(0, -2)
+  }
+  return s
+}
+
 function toNumber(v, fallback = 0) {
   const n = Number(v)
   return Number.isFinite(n) && n >= 0 ? n : fallback
@@ -191,6 +199,10 @@ export class AnalyticsStore {
         source,
         enabled: Boolean(payload.revenue.enabled),
         total30d: Number(payload.revenue.total30d || 0),
+        exposureCount: toNumber(payload.revenue.exposureCount),
+        clickCount: toNumber(payload.revenue.clickCount),
+        reqSuccCount: toNumber(payload.revenue.reqSuccCount),
+        ecpm: toNumber(payload.revenue.ecpm),
         currency: payload.revenue.currency || 'CNY',
         note: payload.revenue.note || '',
         daily: Array.isArray(payload.revenue.daily) ? payload.revenue.daily : [],
@@ -202,7 +214,7 @@ export class AnalyticsStore {
 
     for (const raw of items) {
       if (!raw || !raw.title) continue
-      const platformArticleId = String(raw.platformArticleId || normalizeTitle(raw.title) || Date.now())
+      const platformArticleId = normalizePlatformArticleId(platform, raw.platformArticleId || normalizeTitle(raw.title) || Date.now())
       const articleSlug = this.matchArticleSlug(
         { platform, platformArticleId, title: raw.title, articleSlug: raw.articleSlug },
         localArticles,
@@ -331,13 +343,16 @@ export class AnalyticsStore {
       ? db.snapshots
       : db.snapshots.filter(s => s.platform === platform)
 
-    // Latest snapshot per (articleSlug, platform)
+    // Latest snapshot per (normalized articleSlug, platform)
     const latestMap = new Map()
     for (const snap of filteredSnaps) {
-      const key = `${snap.articleSlug}::${snap.platform}`
+      const normSlug = snap.platform === 'wechat' && /^ext:wechat:\d+_1$/.test(snap.articleSlug)
+        ? snap.articleSlug.slice(0, -2)
+        : snap.articleSlug
+      const key = `${normSlug}::${snap.platform}`
       const prev = latestMap.get(key)
       if (!prev || snap.capturedAt >= prev.capturedAt) {
-        latestMap.set(key, snap)
+        latestMap.set(key, normSlug === snap.articleSlug ? snap : { ...snap, articleSlug: normSlug, platformArticleId: normalizePlatformArticleId(snap.platform, snap.platformArticleId) })
       }
     }
 
@@ -438,7 +453,10 @@ export class AnalyticsStore {
     for (const snap of filteredSnaps) {
       const day = snap.capturedAt.slice(0, 10)
       if (!dayBucket.has(day)) dayBucket.set(day, new Map())
-      const key = `${snap.articleSlug}::${snap.platform}`
+      const normSlug = snap.platform === 'wechat' && /^ext:wechat:\d+_1$/.test(snap.articleSlug)
+        ? snap.articleSlug.slice(0, -2)
+        : snap.articleSlug
+      const key = `${normSlug}::${snap.platform}`
       const prev = dayBucket.get(day).get(key)
       if (!prev || snap.capturedAt >= prev.capturedAt) {
         dayBucket.get(day).set(key, snap)

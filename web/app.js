@@ -346,7 +346,13 @@ function renderPersonaAndRevenue(audience, revenue) {
   if (revenue) {
     revenueBadge.textContent = `近30日 ¥${Number(revenue.total30d || 0).toFixed(2)}`
     revenueBadge.className = revenue.enabled ? 'badge badge-wechat' : 'badge badge-muted'
-    revenueMeta.textContent = revenue.note || '按平台原生变现/流量主接口拉取'
+    const parts = []
+    if (revenue.exposureCount > 0) parts.push(`曝光 ${fmtNum(revenue.exposureCount)}`)
+    if (revenue.clickCount > 0 || revenue.exposureCount > 0) parts.push(`点击 ${fmtNum(revenue.clickCount || 0)}`)
+    if (revenue.ecpm > 0) parts.push(`eCPM ¥${Number(revenue.ecpm).toFixed(2)}`)
+    revenueMeta.textContent = parts.length > 0
+      ? `微信流量主 · ${parts.join(' · ')}`
+      : (revenue.note || '按平台原生变现/流量主接口拉取')
   }
   else {
     revenueBadge.textContent = '¥0.00'

@@ -1,6 +1,7 @@
 // Content script injected into https://mp.weixin.qq.com/*
 // 1) Captures WeChat MP session token from URL and stores it locally
-// 2) Provides resilient DOM extraction fallback when user is viewing published articles / analytics pages
+// 2) Forwards sanitized analytics API captures from page-hook.js to background.js
+// 3) Provides resilient DOM extraction fallback when user is viewing published articles / analytics pages
 
 function captureToken() {
   try {
@@ -57,11 +58,54 @@ function scrapeVisibleWechatArticles() {
 
 captureToken()
 
+window.addEventListener('message', (event) => {
+  if (event.source !== window || event.data?.__c7s !== 'WECHAT_API_CAPTURE') return
+  try {
+    chrome.runtime.sendMessage({
+      type: 'WECHAT_API_CAPTURE',
+      entry: event.data.entry,
+    }).catch?.(() => {})
+  }
+  catch {}
+})
+
 chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
   if (msg?.type === 'GET_WECHAT_TOKEN') {
     captureToken()
     const params = new URLSearchParams(window.location.search)
     sendResponse({ token: params.get('token') || null })
+    return true
+  }
+
+  if (msg?.type === 'GET_PAGE_RESOURCES') {
+    try {
+      const redact = (u) => {
+        try {
+          const parsed = new URL(u, window.location.origin)
+          if (parsed.origin !== 'https://mp.weixin.qq.com') return null
+          const params = {}
+          for (const [k, v] of parsed.searchParams.entries()) {
+            params[k] = /token|ticket|sig|key|cookie|pass|uin|biz/i.test(k) ? '<redacted>' : v.slice(0, 40)
+          }
+          return `${parsed.pathname}?${Object.entries(params).map(([k, v]) => `${k}=${v}`).join('&')}`
+        }
+        catch {
+          return null
+        }
+      }
+      const entries = performance.getEntriesByType('resource')
+        .filter(e => e.initiatorType === 'xmlhttprequest' || e.initiatorType === 'fetch')
+        .map(e => redact(e.name))
+        .filter(Boolean)
+      sendResponse({
+        ok: true,
+        pageUrl: redact(window.location.href),
+        xhrUrls: [...new Set(entries)].slice(0, 60),
+      })
+    }
+    catch (err) {
+      sendResponse({ ok: false, error: String(err) })
+    }
     return true
   }
 
