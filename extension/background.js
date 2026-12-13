@@ -138,9 +138,9 @@ function parseAnalysisResponse(rawText) {
 function normalizeDistList(arr, labelMap = null) {
   if (!Array.isArray(arr)) return []
   const items = arr.map((x) => {
-    const rawKey = String(x.name ?? x.label ?? x.key ?? x.id ?? x.attr_name ?? '未知')
+    const rawKey = String(x.name ?? x.attr_name ?? x.label ?? x.province ?? x.region ?? x.key ?? x.id ?? '未知')
     const label = (labelMap && labelMap[rawKey]) || rawKey
-    const count = Number(x.count ?? x.value ?? x.user_cnt ?? x.cnt ?? 0)
+    const count = Number(x.count ?? x.user_count ?? x.value ?? x.user_cnt ?? x.cnt ?? x.num ?? 0)
     return { label, count: Number.isFinite(count) ? count : 0 }
   }).filter(x => x.count > 0)
   const total = items.reduce((s, i) => s + i.count, 0) || 1
@@ -151,12 +151,20 @@ function normalizeDistList(arr, labelMap = null) {
 
 function parseUserAttr(json) {
   if (!json || typeof json !== 'object') return { genders: [], ages: [], provinces: [] }
-  const root = json.user_attr || json.data || json
-  const attrList = Array.isArray(root.list) ? root.list[0] || root : root
-  const genderMap = { '1': '男', '2': '女', '0': '未知', male: '男', female: '女', unknown: '未知' }
-  const genders = normalizeDistList(attrList.genders || attrList.gender || root.genders, genderMap)
-  const ages = normalizeDistList(attrList.ages || attrList.age || root.ages)
-  const provinces = normalizeDistList(attrList.provinces || attrList.province || root.provinces).slice(0, 8)
+  const portraitList = json?.user_portrait?.list
+  const attrObj = (Array.isArray(portraitList) && portraitList[0])
+    || (Array.isArray(json?.user_attr?.list) && json.user_attr.list[0])
+    || json.user_portrait
+    || json.user_attr
+    || json.data
+    || json
+
+  const genderMap = { '1': '男', '2': '女', '0': '未知', male: '男', female: '女', unknown: '未知', 男: '男', 女: '女' }
+  const genders = normalizeDistList(attrObj.genders || attrObj.gender, genderMap)
+  const ages = normalizeDistList(attrObj.ages || attrObj.age)
+  // Aggregate regions by province if city-level or direct province-level
+  const rawRegions = attrObj.regions || attrObj.provinces || attrObj.province || []
+  const provinces = normalizeDistList(rawRegions).slice(0, 8)
   return { genders, ages, provinces }
 }
 
@@ -314,8 +322,13 @@ async function fetchWechatFromApi(token) {
     debugSchema: {
       at: new Date().toISOString(),
       massFirstAppmsg: sentList[0]?.appmsg_info?.[0] ? summarizeShape(sentList[0].appmsg_info[0], 0, 3) : null,
-      userAttrSample: attrJson ? summarizeShape(attrJson, 0, 4) : null,
-      userGrowthSample: growthJson ? summarizeShape(growthJson, 0, 4) : null,
+      portraitFirstItems: attrJson?.user_portrait?.list?.[0]
+        ? {
+            gender0: attrJson.user_portrait.list[0].genders?.[0] || null,
+            age0: attrJson.user_portrait.list[0].ages?.[0] || null,
+            region0: attrJson.user_portrait.list[0].regions?.[0] || null,
+          }
+        : null,
       incomeSample: incomeJson ? summarizeShape(incomeJson, 0, 3) : null,
       itemCount: byTitle.size,
     },
