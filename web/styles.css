@@ -830,6 +830,110 @@ body {
   vertical-align: middle;
 }
 
+/* Inline expandable row drawer */
+.article-row td:first-child {
+  position: relative;
+}
+.article-row.expanded {
+  background: var(--surface-subtle);
+}
+.article-row.expanded td:first-child {
+  box-shadow: inset 3px 0 0 var(--primary);
+}
+.row-chevron {
+  display: inline-block;
+  width: 14px;
+  font-size: 11px;
+  color: var(--text-muted);
+  transition: transform 0.16s ease;
+  margin-right: 4px;
+}
+.article-row.expanded .row-chevron {
+  color: var(--primary);
+  transform: rotate(90deg);
+}
+
+.detail-expand-row {
+  cursor: default !important;
+  background: var(--bg) !important;
+}
+.detail-expand-row:hover {
+  background: var(--bg) !important;
+}
+.detail-expand-row > td {
+  padding: 0 !important;
+  border-bottom: 1px solid var(--border);
+}
+
+.inline-drawer {
+  padding: 14px 18px 16px 26px;
+  border-left: 3px solid var(--primary);
+  display: grid;
+  grid-template-columns: 1.05fr 1fr 1.15fr;
+  gap: 16px;
+  align-items: start;
+  animation: inlineSlideDown 0.16s ease-out;
+}
+
+@keyframes inlineSlideDown {
+  from { opacity: 0; transform: translateY(-4px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.inline-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+}
+
+.inline-stat-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.inline-stat-pill {
+  font-size: 12px;
+  padding: 3px 8px;
+  border-radius: 6px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+.inline-stat-pill strong {
+  color: var(--text);
+  margin-left: 4px;
+}
+
+.inline-drawer .compare-row {
+  padding: 6px 10px;
+  font-size: 12px;
+  background: var(--surface);
+}
+.inline-drawer .compare-list {
+  gap: 6px;
+}
+.inline-drawer .drawer-history-box {
+  background: var(--surface);
+  min-height: 112px;
+}
+.inline-drawer .note-textarea {
+  background: var(--surface);
+  min-height: 76px;
+}
+.inline-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 2px;
+}
+
+@media (max-width: 960px) {
+  .inline-drawer { grid-template-columns: 1fr; }
+}
+
 /* Modal */
 .modal-backdrop {
   position: fixed;

@@ -1,3 +1,5 @@
+import { ingestLocalPayload } from './local-store.js'
+
 const DEFAULT_HUB_URL = 'http://127.0.0.1:8810'
 const ALARM_NAME = 'doocs-wechat-sync'
 
@@ -754,39 +756,29 @@ async function syncWechat(source = 'extension') {
     revenue,
   }
 
+  // 1. Primary: persist directly into browser local storage (zero Node.js, always available)
+  const localResult = await ingestLocalPayload(payload)
+
+  // 2. Optional mirror: if local Node.js dev server is running, silently sync a copy
   try {
-    // Flush any previously queued payloads first
-    const queue = Array.isArray(settings.pendingPayloads) ? settings.pendingPayloads : []
-    for (const old of queue) {
-      await postToHub(settings.hubUrl, old)
-    }
-    const result = await postToHub(settings.hubUrl, payload)
-    const withViews = items.filter(i => Number(i.views || 0) > 0).length
-    const hasPersona = (audience?.genders?.length || audience?.ages?.length || audience?.provinces?.length) > 0
-    const revStr = revenue?.enabled ? ` · 收益 ¥${Number(revenue.total30d || 0).toFixed(2)}` : ''
-    const status = {
-      ok: true,
-      at: new Date().toISOString(),
-      source,
-      accepted: result.accepted,
-      message: `同步成功（v0.3）：${result.accepted} 篇（${withViews} 篇有阅读）${hasPersona ? ' + 画像' : ''}${revStr}`,
-    }
-    await chrome.storage.local.set({ lastSync: status, pendingPayloads: [] })
-    await setBadge('OK', '#07c160')
-    return status
+    await postToHub(settings.hubUrl, payload)
   }
-  catch {
-    const nextQueue = [...(settings.pendingPayloads || []).slice(-4), payload]
-    const status = {
-      ok: false,
-      at: new Date().toISOString(),
-      source,
-      message: `已抓取 ${items.length} 篇，但本地看板 (${settings.hubUrl}) 未启动，已暂存待补传`,
-    }
-    await chrome.storage.local.set({ lastSync: status, pendingPayloads: nextQueue })
-    await setBadge('OFF', '#f59e0b')
-    return status
+  catch {}
+
+  const withViews = items.filter(i => Number(i.views || 0) > 0).length
+  const hasPersona = (audience?.genders?.length || audience?.ages?.length || audience?.provinces?.length) > 0
+  const revStr = revenue?.enabled ? ` · 收益 ¥${Number(revenue.total30d || 0).toFixed(2)}` : ''
+  const status = {
+    ok: true,
+    at: new Date().toISOString(),
+    source,
+    accepted: localResult.accepted,
+    message: `同步成功：${localResult.accepted} 篇（${withViews} 篇有阅读）${hasPersona ? ' + 画像' : ''}${revStr}`,
   }
+  await chrome.storage.local.set({ lastSync: status, pendingPayloads: [] })
+  await setBadge('OK', '#07c160')
+  chrome.runtime.sendMessage({ type: 'C7S_DATA_UPDATED', at: status.at }).catch(() => {})
+  return status
 }
 
 async function applySchedule(intervalMinutes) {

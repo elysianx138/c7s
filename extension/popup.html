@@ -2,16 +2,16 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <title>c7s Sync</title>
+  <title>c7s</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
   <header class="head">
     <div class="brand">
       <span class="dot"></span>
-      <span>c7s Sync</span>
+      <span>c7s</span>
     </div>
-    <span class="ver">v0.1</span>
+    <span class="ver">v1.0</span>
   </header>
 
   <section class="status-box">
@@ -20,13 +20,14 @@
       <span id="wechatState" class="pill pill-muted">检测中…</span>
     </div>
     <div class="row">
-      <span class="label">本地看板 (8810)</span>
-      <span id="hubState" class="pill pill-muted">检测中…</span>
+      <span class="label">本地存储引擎</span>
+      <span id="storeState" class="pill pill-ok">纯本地就绪</span>
     </div>
   </section>
 
   <section class="actions">
-    <button id="btnSync" class="btn btn-primary">立即同步公众号数据</button>
+    <button id="btnOpenDashboard" class="btn btn-primary">打开数据看板</button>
+    <button id="btnSync" class="btn">立即同步公众号数据</button>
     <label class="schedule-row">
       <span>定时自动拉取</span>
       <select id="scheduleSelect" class="select">
@@ -41,8 +42,8 @@
   <section class="log-box" id="lastSyncBox">尚未同步</section>
 
   <footer class="foot">
-    <a href="http://127.0.0.1:8810/" target="_blank">打开数据看板</a>
     <a href="https://mp.weixin.qq.com/" target="_blank">打开公众号后台</a>
+    <span style="color:#94a3b8;font-size:11px">Local-First · 零云端上传</span>
   </footer>
 
   <script src="popup.js"></script>

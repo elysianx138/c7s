@@ -8,10 +8,10 @@ const state = {
   insightTab: localStorage.getItem('c7s-insight-tab') || 'demo', // 'demo' | 'region' | 'radar'
   rankTab: 'top', // 'top' | 'movers'
   privacy: localStorage.getItem('c7s-privacy') === 'on',
+  expandedSlug: null,
   data: null,
   lastSignature: '',
   scopedArticles: [],
-  activeDrawerArticle: null,
 }
 
 const RANGE_LABELS = {
@@ -474,6 +474,128 @@ function updateSortHeaders() {
   })
 }
 
+function buildHistorySvg(history) {
+  const list = Array.isArray(history) ? history : []
+  if (list.length === 0) {
+    return '<div class="empty-state" style="padding:18px 8px;font-size:12px">暂无同步快照记录</div>'
+  }
+  const W = 340
+  const H = 96
+  const pad = { top: 14, right: 16, bottom: 22, left: 46 }
+  const innerW = W - pad.left - pad.right
+  const innerH = H - pad.top - pad.bottom
+
+  if (list.length === 1) {
+    const p = list[0]
+    const cx = pad.left + innerW / 2
+    const cy = pad.top + innerH / 2
+    const label = String(p.date || '').length > 5 ? String(p.date).slice(5) : String(p.date || '')
+    return `
+      <svg viewBox="0 0 ${W} ${H}">
+        <line x1="${pad.left}" y1="${cy}" x2="${W - pad.right}" y2="${cy}" stroke="var(--border)" stroke-dasharray="3 3" />
+        <circle cx="${cx}" cy="${cy}" r="5" fill="var(--primary)" stroke="var(--surface)" stroke-width="2" />
+        <text x="${cx}" y="${cy - 10}" text-anchor="middle" font-size="11" font-weight="600" fill="var(--text)">${fmtNum(p.views)} 读（首日基准）</text>
+        <text x="${cx}" y="${H - 5}" text-anchor="middle" font-size="10" fill="var(--text-muted)">${escapeHtml(label)} · 下次同步自动连线</text>
+      </svg>
+    `
+  }
+
+  const vals = list.map(p => Number(p.views || 0))
+  const minV = Math.min(...vals)
+  const maxV = Math.max(...vals, minV + 1)
+  const xOf = i => pad.left + (i / (list.length - 1)) * innerW
+  const yOf = v => pad.top + innerH - ((v - minV) / (maxV - minV)) * innerH
+
+  const pts = list.map((p, i) => `${xOf(i)},${yOf(p.views)}`).join(' ')
+  const dots = list.map((p, i) => `<circle cx="${xOf(i)}" cy="${yOf(p.views)}" r="3" fill="var(--primary)" stroke="var(--surface)" stroke-width="1.2" />`).join('')
+  const fmtLbl = s => (String(s || '').length > 5 ? String(s).slice(5) : String(s || ''))
+  const firstLabel = fmtLbl(list[0].date)
+  const lastLabel = fmtLbl(list[list.length - 1].date)
+
+  return `
+    <svg viewBox="0 0 ${W} ${H}">
+      <line x1="${pad.left}" y1="${pad.top}" x2="${W - pad.right}" y2="${pad.top}" stroke="var(--border)" stroke-dasharray="2 3" />
+      <line x1="${pad.left}" y1="${pad.top + innerH}" x2="${W - pad.right}" y2="${pad.top + innerH}" stroke="var(--border)" />
+      <text x="${pad.left - 6}" y="${pad.top + 4}" text-anchor="end" font-size="10" fill="var(--text-muted)">${fmtNum(maxV)}</text>
+      <text x="${pad.left - 6}" y="${pad.top + innerH + 3}" text-anchor="end" font-size="10" fill="var(--text-muted)">${fmtNum(minV)}</text>
+      <polyline points="${pts}" fill="none" stroke="var(--primary)" stroke-width="2" stroke-linejoin="round" />
+      ${dots}
+      <text x="${pad.left}" y="${H - 5}" text-anchor="start" font-size="10" fill="var(--text-muted)">${escapeHtml(firstLabel)}</text>
+      <text x="${W - pad.right}" y="${H - 5}" text-anchor="end" font-size="10" fill="var(--text-muted)">${escapeHtml(lastLabel)}</text>
+    </svg>
+  `
+}
+
+function buildInlineDrawerHtml(article) {
+  const tracked = (state.scopedArticles || []).filter(a => a.totals.views > 0)
+  const avgViews = tracked.length ? tracked.reduce((s, a) => s + a.totals.views, 0) / tracked.length : 0
+  const withComp = tracked.filter(a => a.totals.completionRate > 0)
+  const avgComp = withComp.length ? withComp.reduce((s, a) => s + a.totals.completionRate, 0) / withComp.length : 0
+  const avgInter = tracked.length ? tracked.reduce((s, a) => s + a.interactionRate, 0) / tracked.length : 0
+
+  const viewRatio = avgViews > 0 ? article.totals.views / avgViews : 0
+  const compDiff = (article.totals.completionRate && avgComp) ? (article.totals.completionRate - avgComp) * 100 : null
+  const interDiff = (article.totals.views && avgInter) ? (article.interactionRate - avgInter) * 100 : null
+  const shareRate = article.totals.views > 0 ? article.totals.shares / article.totals.views : 0
+  const url = getArticleUrl(article)
+
+  const compareRows = [
+    {
+      label: `阅读量（均值 ${fmtNum(Math.round(avgViews))}）`,
+      text: avgViews > 0 ? `${viewRatio.toFixed(2)}x` : '—',
+      cls: viewRatio >= 1 ? 'compare-pos' : 'compare-neg',
+    },
+    {
+      label: `完读率（均值 ${fmtPct(avgComp)}）`,
+      text: compDiff !== null ? `${compDiff >= 0 ? '+' : ''}${compDiff.toFixed(1)} pp` : '—',
+      cls: compDiff === null ? 'compare-neu' : (compDiff >= 0 ? 'compare-pos' : 'compare-neg'),
+    },
+    {
+      label: `互动率（均值 ${fmtPct(avgInter)}）`,
+      text: interDiff !== null ? `${interDiff >= 0 ? '+' : ''}${interDiff.toFixed(2)} pp` : '—',
+      cls: interDiff === null ? 'compare-neu' : (interDiff >= 0 ? 'compare-pos' : 'compare-neg'),
+    },
+  ]
+
+  return `
+    <tr class="detail-expand-row" data-expand-for="${escapeHtml(article.slug)}">
+      <td colspan="9">
+        <div class="inline-drawer">
+          <div class="inline-col">
+            <div class="inline-stat-pills">
+              <span class="inline-stat-pill">读后涨粉<strong>${fmtNum(article.totals.followers)}</strong></span>
+              <span class="inline-stat-pill">转发率<strong>${article.totals.views ? fmtPct(shareRate) : '—'}</strong></span>
+            </div>
+            <div class="compare-list">
+              ${compareRows.map(r => `
+                <div class="compare-row">
+                  <span>${r.label}</span>
+                  <span class="compare-val ${r.cls}">${r.text}</span>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+          <div class="inline-col">
+            <div class="sub-label" style="margin-bottom:0">单篇阅读走势（按同步日快照）</div>
+            <div class="drawer-history-box">${buildHistorySvg(article.history)}</div>
+          </div>
+          <div class="inline-col">
+            <div class="sub-label-row">
+              <span class="sub-label">本地备注（仅自己可见）</span>
+              <span class="note-status inline-note-status"></span>
+            </div>
+            <textarea class="input note-textarea inline-note-input" rows="3" placeholder="记录客观动作，例如：12-14 修改了标题 / 更换封面...">${escapeHtml(article.note || '')}</textarea>
+            <div class="inline-actions">
+              ${url ? `<a class="btn btn-xs btn-primary" href="${escapeHtml(url)}" target="_blank" rel="noreferrer">打开原文 ↗</a>` : '<span></span>'}
+              <button type="button" class="btn btn-xs btn-ghost inline-save-note">保存备注</button>
+            </div>
+          </div>
+        </div>
+      </td>
+    </tr>
+  `
+}
+
 function renderTable(articles) {
   const tbody = $('#articleTableBody')
   const summaryEl = $('#tableSummary')
@@ -502,7 +624,7 @@ function renderTable(articles) {
   updateSortHeaders()
   if (summaryEl) {
     const hiddenZeroCount = allList.filter(a => Number(a.totals?.views || 0) <= 0).length
-    summaryEl.textContent = `当前显示 ${rows.length} / ${allList.length} 篇${state.hideZero && hiddenZeroCount > 0 ? `（已隐藏 ${hiddenZeroCount} 篇 0 阅读稿件）` : ''} · 点击表头排序 · 点击行看详情`
+    summaryEl.textContent = `当前显示 ${rows.length} / ${allList.length} 篇${state.hideZero && hiddenZeroCount > 0 ? `（已隐藏 ${hiddenZeroCount} 篇 0 阅读稿件）` : ''} · 点击表头排序 · 点击行原地展开详情`
   }
 
   if (rows.length === 0) {
@@ -522,12 +644,13 @@ function renderTable(articles) {
     const meta = a.isLocal
       ? `本地稿件 · ${a.wordCount} 字 · ${a.imageCount} 图`
       : '平台抓取（未绑定本地稿件）'
+    const isExpanded = state.expandedSlug === a.slug
 
     return `
-      <tr data-row-idx="${idx}">
+      <tr class="article-row${isExpanded ? ' expanded' : ''}" data-row-idx="${idx}" data-slug="${escapeHtml(a.slug)}">
         <td>
-          <div class="article-title">${escapeHtml(a.title)}${a.note ? '<span class="note-dot" title="有本地备注"></span>' : ''}</div>
-          <div class="article-meta">${meta}</div>
+          <div class="article-title"><span class="row-chevron">▸</span>${escapeHtml(a.title)}${a.note ? '<span class="note-dot" title="有本地备注"></span>' : ''}</div>
+          <div class="article-meta" style="padding-left:18px">${meta}</div>
         </td>
         <td><div class="platform-badges">${badges}</div></td>
         <td style="color:var(--text-muted);white-space:nowrap;font-variant-numeric:tabular-nums">${escapeHtml(publishedAt)}</td>
@@ -538,15 +661,54 @@ function renderTable(articles) {
         <td class="num">${a.totals.views ? fmtPct(a.interactionRate) : '—'}</td>
         <td style="color:var(--text-muted);white-space:nowrap">${lastSync}</td>
       </tr>
+      ${isExpanded ? buildInlineDrawerHtml(a) : ''}
     `
   }).join('')
 
-  tbody.querySelectorAll('tr[data-row-idx]').forEach((tr) => {
+  tbody.querySelectorAll('tr.article-row[data-row-idx]').forEach((tr) => {
     tr.addEventListener('click', () => {
       const a = rows[Number(tr.dataset.rowIdx)]
-      if (a) openArticleDrawer(a)
+      if (!a) return
+      state.expandedSlug = state.expandedSlug === a.slug ? null : a.slug
+      renderTable(state.scopedArticles)
     })
   })
+
+  // Bind inline note save button inside expanded row
+  const expandRow = tbody.querySelector('tr.detail-expand-row')
+  if (expandRow) {
+    const slug = expandRow.dataset.expandFor
+    const art = rows.find(r => r.slug === slug)
+    const saveBtn = expandRow.querySelector('.inline-save-note')
+    const textarea = expandRow.querySelector('.inline-note-input')
+    const statusEl = expandRow.querySelector('.inline-note-status')
+    if (saveBtn && art) {
+      saveBtn.addEventListener('click', async (e) => {
+        e.stopPropagation()
+        const note = textarea.value.trim()
+        statusEl.textContent = '保存中...'
+        try {
+          const res = await fetch('/api/note', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ articleSlug: art.slug, note }),
+          })
+          if (!res.ok) throw new Error('Save failed')
+          art.note = note
+          statusEl.textContent = '已保存到本地'
+          const titleEl = tbody.querySelector(`tr.article-row[data-slug="${CSS.escape(art.slug)}"] .article-title`)
+          if (titleEl) {
+            const existingDot = titleEl.querySelector('.note-dot')
+            if (note && !existingDot) titleEl.insertAdjacentHTML('beforeend', '<span class="note-dot" title="有本地备注"></span>')
+            if (!note && existingDot) existingDot.remove()
+          }
+        }
+        catch {
+          statusEl.textContent = '保存失败'
+        }
+      })
+    }
+  }
 }
 
 function renderDistBars(container, list, color = 'var(--primary)') {
@@ -625,128 +787,27 @@ function renderPersonaAndRevenue(audience, revenue) {
   renderRevenueChart(revenue)
 }
 
-function renderDrawerHistory(history) {
-  const box = $('#drawerHistoryChart')
-  const list = Array.isArray(history) ? history : []
-  if (list.length < 2) {
-    box.innerHTML = '<div class="empty-state" style="padding:14px 8px;font-size:12px">积累 2 天以上同步快照后展示单篇增长曲线</div>'
-    return
-  }
-
-  const W = 360
-  const H = 96
-  const pad = { top: 12, right: 16, bottom: 22, left: 42 }
-  const innerW = W - pad.left - pad.right
-  const innerH = H - pad.top - pad.bottom
-
-  const vals = list.map(p => Number(p.views || 0))
-  const minV = Math.min(...vals)
-  const maxV = Math.max(...vals, minV + 1)
-  const xOf = i => pad.left + (list.length === 1 ? innerW / 2 : (i / (list.length - 1)) * innerW)
-  const yOf = v => pad.top + innerH - ((v - minV) / (maxV - minV)) * innerH
-
-  const pts = list.map((p, i) => `${xOf(i)},${yOf(p.views)}`).join(' ')
-  const dots = list.map((p, i) => `<circle cx="${xOf(i)}" cy="${yOf(p.views)}" r="3" fill="var(--primary)" stroke="var(--surface)" stroke-width="1.2" />`).join('')
-  const firstLabel = String(list[0].date || '').slice(5)
-  const lastLabel = String(list[list.length - 1].date || '').slice(5)
-
-  box.innerHTML = `
-    <svg viewBox="0 0 ${W} ${H}">
-      <line x1="${pad.left}" y1="${pad.top}" x2="${W - pad.right}" y2="${pad.top}" stroke="var(--border)" stroke-dasharray="2 3" />
-      <line x1="${pad.left}" y1="${pad.top + innerH}" x2="${W - pad.right}" y2="${pad.top + innerH}" stroke="var(--border)" />
-      <text x="${pad.left - 6}" y="${pad.top + 4}" text-anchor="end" font-size="10" fill="var(--text-muted)">${fmtNum(maxV)}</text>
-      <text x="${pad.left - 6}" y="${pad.top + innerH + 3}" text-anchor="end" font-size="10" fill="var(--text-muted)">${fmtNum(minV)}</text>
-      <polyline points="${pts}" fill="none" stroke="var(--primary)" stroke-width="2" stroke-linejoin="round" />
-      ${dots}
-      <text x="${pad.left}" y="${H - 5}" text-anchor="start" font-size="10" fill="var(--text-muted)">${firstLabel}</text>
-      <text x="${W - pad.right}" y="${H - 5}" text-anchor="end" font-size="10" fill="var(--text-muted)">${lastLabel}</text>
-    </svg>
-  `
-}
-
-// Single Article Detail Drawer (objective metrics & mean comparison only)
+// Expand an article inline in the table (and smoothly scroll into view when triggered from charts)
 function openArticleDrawer(article) {
-  state.activeDrawerArticle = article
-  const backdrop = $('#articleDrawerBackdrop')
-  const pKeys = Object.keys(article.platforms || {})
-  $('#drawerBadges').innerHTML = pKeys.length
-    ? pKeys.map(p => `<span class="badge badge-${p}">${PLATFORM_NAMES[p] || p}</span>`).join('')
-    : '<span class="badge badge-muted">未同步</span>'
-  $('#drawerTitle').textContent = article.title
-  const pub = getArticlePublishedAt(article)
-  const localInfo = article.isLocal ? ` · 本地稿件 ${article.wordCount} 字 / ${article.imageCount} 图` : ''
-  $('#drawerMeta').textContent = `${pub ? `发布于 ${pub}` : '暂无发布日期'}${localInfo}`
-
-  const shareRate = article.totals.views > 0 ? article.totals.shares / article.totals.views : 0
-  const metricsHtml = [
-    { label: '阅读量', val: fmtNum(article.totals.views) },
-    { label: '完读率', val: article.totals.completionRate ? fmtPct(article.totals.completionRate) : '—' },
-    { label: '互动率', val: article.totals.views ? fmtPct(article.interactionRate) : '—' },
-    { label: '点赞 / 转发', val: `${fmtNum(article.totals.likes)} / ${fmtNum(article.totals.shares)}` },
-    { label: '读后涨粉', val: fmtNum(article.totals.followers) },
-    { label: '转发率', val: article.totals.views ? fmtPct(shareRate) : '—' },
-  ].map(m => `
-    <div class="drawer-metric">
-      <div class="drawer-metric-label">${m.label}</div>
-      <div class="drawer-metric-val">${m.val}</div>
-    </div>
-  `).join('')
-  $('#drawerMetrics').innerHTML = metricsHtml
-
-  // Compare against scoped baseline
-  const tracked = (state.scopedArticles || []).filter(a => a.totals.views > 0)
-  const avgViews = tracked.length ? tracked.reduce((s, a) => s + a.totals.views, 0) / tracked.length : 0
-  const withComp = tracked.filter(a => a.totals.completionRate > 0)
-  const avgComp = withComp.length ? withComp.reduce((s, a) => s + a.totals.completionRate, 0) / withComp.length : 0
-  const avgInter = tracked.length ? tracked.reduce((s, a) => s + a.interactionRate, 0) / tracked.length : 0
-
-  const viewRatio = avgViews > 0 ? article.totals.views / avgViews : 0
-  const compDiff = (article.totals.completionRate && avgComp) ? (article.totals.completionRate - avgComp) * 100 : null
-  const interDiff = (article.totals.views && avgInter) ? (article.interactionRate - avgInter) * 100 : null
-
-  const compareRows = [
-    {
-      label: `阅读量（均值 ${fmtNum(Math.round(avgViews))}）`,
-      text: avgViews > 0 ? `${viewRatio.toFixed(2)}x` : '—',
-      cls: viewRatio >= 1 ? 'compare-pos' : 'compare-neg',
-    },
-    {
-      label: `完读率（均值 ${fmtPct(avgComp)}）`,
-      text: compDiff !== null ? `${compDiff >= 0 ? '+' : ''}${compDiff.toFixed(1)} pp` : '—',
-      cls: compDiff === null ? 'compare-neu' : (compDiff >= 0 ? 'compare-pos' : 'compare-neg'),
-    },
-    {
-      label: `互动率（均值 ${fmtPct(avgInter)}）`,
-      text: interDiff !== null ? `${interDiff >= 0 ? '+' : ''}${interDiff.toFixed(2)} pp` : '—',
-      cls: interDiff === null ? 'compare-neu' : (interDiff >= 0 ? 'compare-pos' : 'compare-neg'),
-    },
-  ]
-  $('#drawerCompare').innerHTML = compareRows.map(r => `
-    <div class="compare-row">
-      <span>${r.label}</span>
-      <span class="compare-val ${r.cls}">${r.text}</span>
-    </div>
-  `).join('')
-
-  const linkEl = $('#drawerLink')
-  const url = getArticleUrl(article)
-  if (url) {
-    linkEl.href = url
-    linkEl.classList.remove('hidden')
+  if (!article) return
+  if (state.query) {
+    state.query = ''
+    const searchEl = $('#searchInput')
+    if (searchEl) searchEl.value = ''
   }
-  else {
-    linkEl.classList.add('hidden')
+  state.expandedSlug = article.slug
+  renderTable(state.scopedArticles)
+  const targetRow = document.querySelector(`tr.article-row[data-slug="${CSS.escape(article.slug)}"]`)
+  if (targetRow) {
+    targetRow.scrollIntoView({ behavior: 'smooth', block: 'center' })
   }
-
-  renderDrawerHistory(article.history)
-  $('#drawerNoteInput').value = article.note || ''
-  $('#drawerNoteStatus').textContent = ''
-
-  backdrop.classList.remove('hidden')
 }
 
 function closeArticleDrawer() {
-  $('#articleDrawerBackdrop').classList.add('hidden')
+  if (state.expandedSlug) {
+    state.expandedSlug = null
+    renderTable(state.scopedArticles)
+  }
 }
 
 function renderScopedView() {
@@ -1115,28 +1176,6 @@ $('#rankTabs').addEventListener('click', (e) => {
   applyRankTab(btn.dataset.rank)
 })
 
-$('#btnSaveNote').addEventListener('click', async () => {
-  const art = state.activeDrawerArticle
-  if (!art) return
-  const note = $('#drawerNoteInput').value.trim()
-  const statusEl = $('#drawerNoteStatus')
-  statusEl.textContent = '保存中...'
-  try {
-    const res = await fetch('/api/note', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ articleSlug: art.slug, note }),
-    })
-    if (!res.ok) throw new Error('Save failed')
-    art.note = note
-    statusEl.textContent = '已保存到本地'
-    renderTable(state.scopedArticles)
-  }
-  catch {
-    statusEl.textContent = '保存失败'
-  }
-})
-
 $('#searchInput').addEventListener('input', (e) => {
   state.query = e.target.value
   renderTable(state.scopedArticles)
@@ -1167,12 +1206,7 @@ document.querySelectorAll('.data-table th.sortable').forEach((th) => {
   })
 })
 
-// Drawer close events
-$('#btnCloseDrawer').addEventListener('click', closeArticleDrawer)
-$('#btnDrawerDone').addEventListener('click', closeArticleDrawer)
-$('#articleDrawerBackdrop').addEventListener('click', (e) => {
-  if (e.target.id === 'articleDrawerBackdrop') closeArticleDrawer()
-})
+// Esc collapses any expanded inline row
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeArticleDrawer()
 })

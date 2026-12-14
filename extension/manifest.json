@@ -1,10 +1,11 @@
 {
   "manifest_version": 3,
-  "name": "c7s Sync",
-  "version": "0.1.0",
-  "description": "c7s 创作者数据同步插件：将公众号等平台后台文章数据一键或定时同步到本地 c7s 看板（纯本地运行，不经过第三方服务器）",
+  "name": "c7s",
+  "version": "1.0.0",
+  "description": "c7s 创作者本地数据看板与同步插件：纯本地存储、零云端上传，一键同步微信公众号全量数据、完读率与流量主收益",
   "permissions": [
     "storage",
+    "unlimitedStorage",
     "alarms",
     "tabs"
   ],
