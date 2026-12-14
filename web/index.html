@@ -34,6 +34,16 @@
           <div class="sync-log-list" id="syncLogs"></div>
         </div>
       </div>
+      <div class="sync-popover-wrap">
+        <button class="btn btn-ghost" id="btnExport" title="导出本地数据或复盘卡片">导出 ▾</button>
+        <div class="popover popover-sm hidden" id="exportPopover">
+          <button class="menu-item" id="btnExportCard">生成复盘卡片 (PNG)</button>
+          <button class="menu-item" id="btnExportCsv">导出明细表格 (CSV)</button>
+          <button class="menu-item" id="btnExportMd">导出复盘摘要 (Markdown)</button>
+          <button class="menu-item" id="btnExportJson">全量数据备份 (JSON)</button>
+        </div>
+      </div>
+      <button class="btn btn-icon" id="btnPrivacy" title="隐私/录屏模式（隐藏敏感金额与粉丝数）">👁</button>
       <button class="btn btn-ghost" id="btnDemo">加载示例数据</button>
       <button class="btn btn-primary" id="btnManual">+ 手动录入</button>
       <a class="btn btn-ghost" href="http://127.0.0.1:8800/?locale=zh-CN" target="_blank" rel="noreferrer">打开 Doocs</a>
@@ -49,7 +59,10 @@
           <span class="kpi-label">总阅读量</span>
           <span class="kpi-scope" id="kpiScopeViews">全部</span>
         </div>
-        <div class="kpi-value" id="kpiViews">0</div>
+        <div class="kpi-val-row">
+          <div class="kpi-value" id="kpiViews">0</div>
+          <span class="delta-badge hidden" id="kpiViewsDelta"></span>
+        </div>
         <div class="kpi-sub" id="kpiTracked">有效阅读 0 篇</div>
       </article>
       <article class="card kpi-card">
@@ -57,7 +70,10 @@
           <span class="kpi-label">总互动量</span>
           <span class="kpi-scope" id="kpiScopeInter">全部</span>
         </div>
-        <div class="kpi-value" id="kpiInteractions">0</div>
+        <div class="kpi-val-row">
+          <div class="kpi-value" id="kpiInteractions">0</div>
+          <span class="delta-badge hidden" id="kpiInterDelta"></span>
+        </div>
         <div class="kpi-sub" id="kpiShares">其中转发 0 次</div>
       </article>
       <article class="card kpi-card">
@@ -73,16 +89,19 @@
           <span class="kpi-label">粉丝总数</span>
           <span class="kpi-scope kpi-scope-fixed">账号大盘</span>
         </div>
-        <div class="kpi-value" id="kpiFollowers">0</div>
-        <div class="kpi-sub" id="kpiFollowersSub">近 30 日净增 0</div>
+        <div class="kpi-value sensitive" id="kpiFollowers">0</div>
+        <div class="kpi-sub sensitive" id="kpiFollowersSub">近 30 日净增 0</div>
       </article>
       <article class="card kpi-card">
         <div class="kpi-head">
           <span class="kpi-label">流量主收入</span>
           <span class="kpi-scope kpi-scope-fixed">近 30 日</span>
         </div>
-        <div class="kpi-value" id="kpiRevenueValue">¥0.00</div>
-        <div class="kpi-sub" id="kpiRevenueSub">曝光 0 · eCPM ¥0.00</div>
+        <div class="kpi-val-row">
+          <div class="kpi-value sensitive" id="kpiRevenueValue">¥0.00</div>
+          <span class="delta-badge sensitive hidden" id="kpiRevDelta"></span>
+        </div>
+        <div class="kpi-sub sensitive" id="kpiRevenueSub">曝光 0 · eCPM ¥0.00</div>
       </article>
     </section>
 
@@ -108,22 +127,27 @@
             <h2 class="card-title">流量主收益与曝光（近 30 日）</h2>
             <p class="card-desc" id="revenueMeta">按平台原生流量主接口拉取</p>
           </div>
-          <span class="badge badge-muted" id="revenueBadge">¥0.00</span>
+          <span class="badge badge-muted sensitive" id="revenueBadge">¥0.00</span>
         </div>
-        <div class="chart-box" id="revenueChart"></div>
+        <div class="chart-box sensitive" id="revenueChart"></div>
       </article>
     </section>
 
-    <!-- Layer 3: Top Articles + Compact Audience/Radar Card -->
+    <!-- Layer 3: Top Articles / Recent Movers + Compact Audience/Radar Card -->
     <section class="charts-grid-bar">
       <article class="card chart-card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">单篇阅读排行</h2>
-            <p class="card-desc">当前时间范围内 Top 7 · 点击条目查看详情</p>
+            <h2 class="card-title" id="rankCardTitle">单篇阅读排行</h2>
+            <p class="card-desc" id="rankCardDesc">当前时间范围内 Top 7 · 点击条目查看详情</p>
+          </div>
+          <div class="mini-tabs" id="rankTabs">
+            <button class="mini-tab active" data-rank="top">总排行</button>
+            <button class="mini-tab" data-rank="movers">近期起量</button>
           </div>
         </div>
         <div class="chart-box" id="barChart"></div>
+        <div class="movers-list hidden" id="moversList"></div>
       </article>
 
       <article class="card chart-card">
@@ -214,6 +238,20 @@
         <div class="drawer-section">
           <div class="sub-label">与当前筛选范围均值对比</div>
           <div class="compare-list" id="drawerCompare"></div>
+        </div>
+        <div class="drawer-section" id="drawerHistorySection">
+          <div class="sub-label">单篇阅读走势（按同步日快照）</div>
+          <div class="drawer-history-box" id="drawerHistoryChart"></div>
+        </div>
+        <div class="drawer-section">
+          <div class="sub-label-row">
+            <span class="sub-label">本地备注（仅自己可见）</span>
+            <span class="note-status" id="drawerNoteStatus"></span>
+          </div>
+          <textarea id="drawerNoteInput" class="input note-textarea" rows="3" placeholder="记录客观动作，例如：12-14 修改了标题 / 更换封面..."></textarea>
+          <div class="note-actions">
+            <button type="button" class="btn btn-xs btn-ghost" id="btnSaveNote">保存备注</button>
+          </div>
         </div>
       </div>
       <div class="drawer-foot">

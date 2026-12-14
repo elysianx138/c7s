@@ -59,6 +59,7 @@ function emptyDb() {
     updatedAt: null,
     syncLogs: [],
     bindings: {}, // key: `${platform}:${platformArticleId}` -> articleSlug
+    notesBySlug: {}, // articleSlug -> string (creator local memo)
     audienceByPlatform: {}, // platform -> { capturedAt, totalFollowers, netGain30d, genders: [], ages: [], provinces: [] }
     revenueByPlatform: {}, // platform -> { capturedAt, enabled, total30d, currency, daily: [] }
     snapshots: [], // { id, capturedAt, source, platform, platformArticleId, articleSlug, title, publishedAt, url, metrics }
@@ -81,6 +82,7 @@ export class AnalyticsStore {
         ...parsed,
         syncLogs: Array.isArray(parsed.syncLogs) ? parsed.syncLogs : [],
         bindings: parsed.bindings && typeof parsed.bindings === 'object' ? parsed.bindings : {},
+        notesBySlug: parsed.notesBySlug && typeof parsed.notesBySlug === 'object' ? parsed.notesBySlug : {},
         audienceByPlatform: parsed.audienceByPlatform && typeof parsed.audienceByPlatform === 'object' ? parsed.audienceByPlatform : {},
         revenueByPlatform: parsed.revenueByPlatform && typeof parsed.revenueByPlatform === 'object' ? parsed.revenueByPlatform : {},
         snapshots: Array.isArray(parsed.snapshots) ? parsed.snapshots : [],
@@ -275,6 +277,21 @@ export class AnalyticsStore {
     return { ok: true, key, articleSlug }
   }
 
+  saveNote({ articleSlug, note }) {
+    const db = this.readDb()
+    const slug = String(articleSlug || '').trim()
+    if (!slug) throw new Error('Missing articleSlug')
+    const cleaned = String(note || '').trim().slice(0, 500)
+    if (cleaned) {
+      db.notesBySlug[slug] = cleaned
+    }
+    else {
+      delete db.notesBySlug[slug]
+    }
+    this.writeDb(db)
+    return { ok: true, articleSlug: slug, note: cleaned }
+  }
+
   seedDemoData() {
     const localArticles = this.scanLocalArticles()
     if (localArticles.length === 0) {
@@ -380,6 +397,7 @@ export class AnalyticsStore {
         })
       }
       const row = articleMap.get(snap.articleSlug)
+      row.note = db.notesBySlug[snap.articleSlug] || ''
       row.platforms[snap.platform] = {
         platformArticleId: snap.platformArticleId,
         title: snap.title,
@@ -391,8 +409,33 @@ export class AnalyticsStore {
       }
     }
 
+    // Build per-article daily history & baseline snapshot map for honest delta calculation
+    const allDays = new Set()
+    const articleDayMap = new Map() // slug -> Map(day -> latestSnap)
+    for (const snap of filteredSnaps) {
+      const day = snap.capturedAt.slice(0, 10)
+      allDays.add(day)
+      const normSlug = snap.platform === 'wechat' && /^ext:wechat:\d+_1$/.test(snap.articleSlug)
+        ? snap.articleSlug.slice(0, -2)
+        : snap.articleSlug
+      if (!articleDayMap.has(normSlug)) articleDayMap.set(normSlug, new Map())
+      const prev = articleDayMap.get(normSlug).get(day)
+      if (!prev || snap.capturedAt >= prev.capturedAt) {
+        articleDayMap.get(normSlug).set(day, snap)
+      }
+    }
+    const sortedDays = [...allDays].sort()
+    const latestDay = sortedDays[sortedDays.length - 1] || null
+    const baselineDay = sortedDays.length >= 2 ? sortedDays[sortedDays.length - 2] : null
+
     const articles = []
+    const nowMs = Date.now()
+    const movers = []
+    let totalViewsDelta = 0
+    let totalInterDelta = 0
+
     for (const row of articleMap.values()) {
+      row.note = db.notesBySlug[row.slug] || ''
       const pList = Object.values(row.platforms)
       let compSum = 0
       let compCount = 0
@@ -411,8 +454,51 @@ export class AnalyticsStore {
       row.totals.completionRate = compCount > 0 ? Number((compSum / compCount).toFixed(3)) : 0
       row.interactions = row.totals.likes + row.totals.comments + row.totals.shares
       row.interactionRate = row.totals.views > 0 ? Number((row.interactions / row.totals.views).toFixed(4)) : 0
+
+      // Per-article daily history & delta vs baselineDay
+      const dMap = articleDayMap.get(row.slug)
+      row.history = dMap
+        ? [...dMap.entries()].sort(([a], [b]) => a.localeCompare(b)).slice(-30).map(([date, s]) => ({
+            date,
+            views: s.metrics.views,
+            interactions: s.metrics.likes + s.metrics.comments + s.metrics.shares,
+          }))
+        : []
+
+      let viewsDelta = 0
+      let interDelta = 0
+      if (baselineDay && dMap && dMap.has(baselineDay) && row.totals.views > 0) {
+        const baseSnap = dMap.get(baselineDay)
+        const baseViews = Number(baseSnap.metrics?.views || 0)
+        const baseInter = Number(baseSnap.metrics?.likes || 0) + Number(baseSnap.metrics?.comments || 0) + Number(baseSnap.metrics?.shares || 0)
+        if (baseViews > 0) {
+          viewsDelta = Math.max(0, row.totals.views - baseViews)
+          interDelta = Math.max(0, row.interactions - baseInter)
+        }
+      }
+      row.viewsDelta = viewsDelta
+      row.interactionsDelta = interDelta
+      totalViewsDelta += viewsDelta
+      totalInterDelta += interDelta
+
+      if (viewsDelta > 0) {
+        const pubDate = pList.map(p => p.publishedAt).filter(Boolean).sort()[0] || ''
+        const pubMs = pubDate ? new Date(`${pubDate}T00:00:00`).getTime() : NaN
+        const isLongTail = Number.isFinite(pubMs) && (nowMs - pubMs) > 7 * 86400_000
+        movers.push({
+          slug: row.slug,
+          title: row.title,
+          publishedAt: pubDate,
+          views: row.totals.views,
+          viewsDelta,
+          isLongTail,
+        })
+      }
+
       articles.push(row)
     }
+
+    movers.sort((a, b) => b.viewsDelta - a.viewsDelta || b.views - a.views)
 
     articles.sort((a, b) => b.totals.views - a.totals.views || b.updatedAt.localeCompare(a.updatedAt))
 
@@ -505,12 +591,24 @@ export class AnalyticsStore {
       kpi.totalRevenue = Number(revenue.total30d.toFixed(2))
     }
 
+    const revDaily = Array.isArray(revenue?.daily) ? revenue.daily : []
+    const latestRevDay = revDaily.length > 0 ? revDaily[revDaily.length - 1] : null
+    const deltas = {
+      latestDay,
+      baselineDay,
+      viewsDelta: totalViewsDelta,
+      interactionsDelta: totalInterDelta,
+      latestRevenueDay: latestRevDay ? { date: latestRevDay.date, amount: Number(latestRevDay.amount || 0) } : null,
+      movers: movers.slice(0, 7),
+    }
+
     return {
       updatedAt: db.updatedAt,
       platform,
       platforms: PLATFORM_LABELS,
       hasDemoData,
       kpi,
+      deltas,
       trend,
       radar,
       audience,

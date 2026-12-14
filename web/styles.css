@@ -691,6 +691,145 @@ body {
   gap: 8px;
 }
 
+.kpi-val-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.delta-badge {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--primary);
+  background: var(--primary-soft);
+  padding: 1px 6px;
+  border-radius: 999px;
+  font-variant-numeric: tabular-nums;
+}
+
+.popover-sm {
+  width: 210px;
+  padding: 6px;
+}
+
+.menu-item {
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  cursor: pointer;
+  display: block;
+}
+.menu-item:hover {
+  background: var(--surface-subtle);
+}
+
+/* Privacy / Screen-recording mode */
+[data-privacy="on"] .sensitive {
+  filter: blur(6px);
+  transition: filter 0.18s ease;
+  user-select: none;
+}
+[data-privacy="on"] .sensitive:hover {
+  filter: blur(0);
+}
+#btnPrivacy.active {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: var(--primary-soft);
+}
+
+/* Recent movers list */
+.movers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 240px;
+}
+
+.mover-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 12px;
+  border-radius: 8px;
+  background: var(--surface-subtle);
+  cursor: pointer;
+  transition: filter 0.12s ease;
+}
+.mover-row:hover {
+  filter: brightness(0.97);
+}
+
+.mover-main {
+  min-width: 0;
+  flex: 1;
+}
+.mover-title {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.mover-sub {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 2px;
+}
+.mover-right {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.drawer-history-box {
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px;
+  min-height: 92px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.drawer-history-box svg {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.note-textarea {
+  width: 100%;
+  resize: vertical;
+  font-family: inherit;
+  line-height: 1.5;
+}
+.note-actions {
+  display: flex;
+  justify-content: flex-end;
+  margin-top: 6px;
+}
+.note-status {
+  font-size: 11px;
+  color: var(--primary);
+}
+.note-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--amber);
+  margin-left: 6px;
+  vertical-align: middle;
+}
+
 /* Modal */
 .modal-backdrop {
   position: fixed;

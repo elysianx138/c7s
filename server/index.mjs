@@ -101,6 +101,18 @@ const server = createServer(async (req, res) => {
       return sendJson(res, 200, store.bindArticle(body))
     }
 
+    if (pathname === '/api/note' && req.method === 'POST') {
+      const body = await readJsonBody(req)
+      if (!body.articleSlug) {
+        return sendJson(res, 400, { ok: false, error: 'Missing articleSlug' })
+      }
+      return sendJson(res, 200, store.saveNote(body))
+    }
+
+    if (pathname === '/api/export' && req.method === 'GET') {
+      return sendJson(res, 200, store.readDb())
+    }
+
     if (pathname === '/api/demo/seed' && req.method === 'POST') {
       return sendJson(res, 200, store.seedDemoData())
     }

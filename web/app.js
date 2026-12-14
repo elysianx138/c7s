@@ -6,9 +6,12 @@ const state = {
   sortBy: 'views',
   sortDir: 'desc',
   insightTab: localStorage.getItem('c7s-insight-tab') || 'demo', // 'demo' | 'region' | 'radar'
+  rankTab: 'top', // 'top' | 'movers'
+  privacy: localStorage.getItem('c7s-privacy') === 'on',
   data: null,
   lastSignature: '',
   scopedArticles: [],
+  activeDrawerArticle: null,
 }
 
 const RANGE_LABELS = {
@@ -387,6 +390,55 @@ function renderBarChart(articles) {
   })
 }
 
+function renderMoversList(deltas, allArticles) {
+  const box = $('#moversList')
+  const movers = Array.isArray(deltas?.movers) ? deltas.movers : []
+  if (!deltas?.baselineDay || movers.length === 0) {
+    box.innerHTML = '<div class="empty-state">积累两天以上同步快照后，将自动展示近期阅读起量与长尾翻红文章</div>'
+    return
+  }
+
+  const baseShort = String(deltas.baselineDay).slice(5)
+  const bySlug = new Map((allArticles || []).map(a => [a.slug, a]))
+  box.innerHTML = movers.map((m, idx) => `
+    <div class="mover-row" data-idx="${idx}">
+      <div class="mover-main">
+        <div class="mover-title">${escapeHtml(m.title)}</div>
+        <div class="mover-sub">发布于 ${escapeHtml(m.publishedAt || '—')} · 当前总读 ${fmtNum(m.views)} · 对比 ${escapeHtml(baseShort)}</div>
+      </div>
+      <div class="mover-right">
+        ${m.isLongTail ? `<span class="badge badge-wechat">长尾 +${fmtNum(m.viewsDelta)}</span>` : `<span class="delta-badge">+${fmtNum(m.viewsDelta)}</span>`}
+      </div>
+    </div>
+  `).join('')
+
+  box.querySelectorAll('.mover-row').forEach((el) => {
+    el.addEventListener('click', () => {
+      const m = movers[Number(el.dataset.idx)]
+      const full = bySlug.get(m.slug)
+      if (full) openArticleDrawer(full)
+    })
+  })
+}
+
+function applyRankTab(tab) {
+  state.rankTab = tab === 'movers' ? 'movers' : 'top'
+  $('#rankTabs').querySelectorAll('.mini-tab').forEach(el => el.classList.toggle('active', el.dataset.rank === state.rankTab))
+  $('#barChart').classList.toggle('hidden', state.rankTab !== 'top')
+  $('#moversList').classList.toggle('hidden', state.rankTab !== 'movers')
+  const titleEl = $('#rankCardTitle')
+  const descEl = $('#rankCardDesc')
+  if (state.rankTab === 'movers') {
+    const base = state.data?.deltas?.baselineDay
+    titleEl.textContent = '近期起量文章'
+    descEl.textContent = base ? `对比 ${base} 的真实阅读增量 · 发布超 7 天标注为「长尾」` : '按跨日同步快照自动捕捉阅读增量'
+  }
+  else {
+    titleEl.textContent = '单篇阅读排行'
+    descEl.textContent = '当前时间范围内 Top 7 · 点击条目查看详情'
+  }
+}
+
 function renderSyncLogs(logs) {
   const box = $('#syncLogs')
   if (!logs || logs.length === 0) {
@@ -474,7 +526,7 @@ function renderTable(articles) {
     return `
       <tr data-row-idx="${idx}">
         <td>
-          <div class="article-title">${escapeHtml(a.title)}</div>
+          <div class="article-title">${escapeHtml(a.title)}${a.note ? '<span class="note-dot" title="有本地备注"></span>' : ''}</div>
           <div class="article-meta">${meta}</div>
         </td>
         <td><div class="platform-badges">${badges}</div></td>
@@ -573,8 +625,48 @@ function renderPersonaAndRevenue(audience, revenue) {
   renderRevenueChart(revenue)
 }
 
+function renderDrawerHistory(history) {
+  const box = $('#drawerHistoryChart')
+  const list = Array.isArray(history) ? history : []
+  if (list.length < 2) {
+    box.innerHTML = '<div class="empty-state" style="padding:14px 8px;font-size:12px">积累 2 天以上同步快照后展示单篇增长曲线</div>'
+    return
+  }
+
+  const W = 360
+  const H = 96
+  const pad = { top: 12, right: 16, bottom: 22, left: 42 }
+  const innerW = W - pad.left - pad.right
+  const innerH = H - pad.top - pad.bottom
+
+  const vals = list.map(p => Number(p.views || 0))
+  const minV = Math.min(...vals)
+  const maxV = Math.max(...vals, minV + 1)
+  const xOf = i => pad.left + (list.length === 1 ? innerW / 2 : (i / (list.length - 1)) * innerW)
+  const yOf = v => pad.top + innerH - ((v - minV) / (maxV - minV)) * innerH
+
+  const pts = list.map((p, i) => `${xOf(i)},${yOf(p.views)}`).join(' ')
+  const dots = list.map((p, i) => `<circle cx="${xOf(i)}" cy="${yOf(p.views)}" r="3" fill="var(--primary)" stroke="var(--surface)" stroke-width="1.2" />`).join('')
+  const firstLabel = String(list[0].date || '').slice(5)
+  const lastLabel = String(list[list.length - 1].date || '').slice(5)
+
+  box.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}">
+      <line x1="${pad.left}" y1="${pad.top}" x2="${W - pad.right}" y2="${pad.top}" stroke="var(--border)" stroke-dasharray="2 3" />
+      <line x1="${pad.left}" y1="${pad.top + innerH}" x2="${W - pad.right}" y2="${pad.top + innerH}" stroke="var(--border)" />
+      <text x="${pad.left - 6}" y="${pad.top + 4}" text-anchor="end" font-size="10" fill="var(--text-muted)">${fmtNum(maxV)}</text>
+      <text x="${pad.left - 6}" y="${pad.top + innerH + 3}" text-anchor="end" font-size="10" fill="var(--text-muted)">${fmtNum(minV)}</text>
+      <polyline points="${pts}" fill="none" stroke="var(--primary)" stroke-width="2" stroke-linejoin="round" />
+      ${dots}
+      <text x="${pad.left}" y="${H - 5}" text-anchor="start" font-size="10" fill="var(--text-muted)">${firstLabel}</text>
+      <text x="${W - pad.right}" y="${H - 5}" text-anchor="end" font-size="10" fill="var(--text-muted)">${lastLabel}</text>
+    </svg>
+  `
+}
+
 // Single Article Detail Drawer (objective metrics & mean comparison only)
 function openArticleDrawer(article) {
+  state.activeDrawerArticle = article
   const backdrop = $('#articleDrawerBackdrop')
   const pKeys = Object.keys(article.platforms || {})
   $('#drawerBadges').innerHTML = pKeys.length
@@ -646,6 +738,10 @@ function openArticleDrawer(article) {
     linkEl.classList.add('hidden')
   }
 
+  renderDrawerHistory(article.history)
+  $('#drawerNoteInput').value = article.note || ''
+  $('#drawerNoteStatus').textContent = ''
+
   backdrop.classList.remove('hidden')
 }
 
@@ -700,8 +796,46 @@ function renderScopedView() {
     ? `曝光 ${fmtNum(rev.exposureCount || 0)} · eCPM ¥${Number(rev.ecpm || 0).toFixed(2)}`
     : '未开通流量主或暂无数据'
 
+  // Honest Delta badges
+  const deltas = data.deltas || {}
+  const baseShort = deltas.baselineDay ? String(deltas.baselineDay).slice(5) : ''
+  const vDelta = state.range === 'all'
+    ? Number(deltas.viewsDelta || 0)
+    : scoped.reduce((s, a) => s + Number(a.viewsDelta || 0), 0)
+  const iDelta = state.range === 'all'
+    ? Number(deltas.interactionsDelta || 0)
+    : scoped.reduce((s, a) => s + Number(a.interactionsDelta || 0), 0)
+
+  const vBadge = $('#kpiViewsDelta')
+  if (baseShort && vDelta > 0) {
+    vBadge.textContent = `+${fmtNum(vDelta)} 较 ${baseShort}`
+    vBadge.classList.remove('hidden')
+  }
+  else {
+    vBadge.classList.add('hidden')
+  }
+
+  const iBadge = $('#kpiInterDelta')
+  if (baseShort && iDelta > 0) {
+    iBadge.textContent = `+${fmtNum(iDelta)}`
+    iBadge.classList.remove('hidden')
+  }
+  else {
+    iBadge.classList.add('hidden')
+  }
+
+  const rBadge = $('#kpiRevDelta')
+  if (deltas.latestRevenueDay && deltas.latestRevenueDay.amount > 0) {
+    rBadge.textContent = `${String(deltas.latestRevenueDay.date).slice(5)} +¥${deltas.latestRevenueDay.amount.toFixed(2)}`
+    rBadge.classList.remove('hidden')
+  }
+  else {
+    rBadge.classList.add('hidden')
+  }
+
   renderQuadrantChart(scoped)
   renderBarChart(scoped)
+  renderMoversList(deltas, data.articles)
   renderTable(scoped)
 }
 
@@ -754,15 +888,252 @@ $('#insightTabs').addEventListener('click', (e) => {
   applyInsightTab(btn.dataset.tab)
 })
 
-// Sync logs popover
+function applyPrivacy(enabled) {
+  state.privacy = Boolean(enabled)
+  document.documentElement.dataset.privacy = state.privacy ? 'on' : 'off'
+  localStorage.setItem('c7s-privacy', state.privacy ? 'on' : 'off')
+  $('#btnPrivacy').classList.toggle('active', state.privacy)
+}
+
+function downloadBlob(filename, content, mime) {
+  const blob = new Blob([content], { type: mime })
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = filename
+  a.click()
+  setTimeout(() => URL.revokeObjectURL(url), 1000)
+}
+
+function exportCsv() {
+  const rows = state.scopedArticles || []
+  const header = ['标题', '发布日期', '阅读量', '点赞', '转发', '读后涨粉', '完读率(%)', '互动率(%)', '本地备注']
+  const esc = v => `"${String(v ?? '').replace(/"/g, '""')}"`
+  const lines = [
+    header.map(esc).join(','),
+    ...rows.map(a => [
+      a.title,
+      getArticlePublishedAt(a),
+      a.totals.views,
+      a.totals.likes,
+      a.totals.shares,
+      a.totals.followers,
+      a.totals.completionRate ? (a.totals.completionRate * 100).toFixed(1) : '',
+      a.totals.views ? (a.interactionRate * 100).toFixed(2) : '',
+      a.note || '',
+    ].map(esc).join(',')),
+  ]
+  const stamp = new Date().toISOString().slice(0, 10)
+  downloadBlob(`c7s-wechat-${state.range}-${stamp}.csv`, `\uFEFF${lines.join('\r\n')}`, 'text/csv;charset=utf-8')
+}
+
+function exportMarkdown() {
+  const data = state.data
+  if (!data) return
+  const scoped = (state.scopedArticles || []).filter(a => a.totals.views > 0)
+  const totalViews = scoped.reduce((s, a) => s + a.totals.views, 0)
+  const totalInter = scoped.reduce((s, a) => s + a.interactions, 0)
+  const withComp = scoped.filter(a => a.totals.completionRate > 0)
+  const avgComp = withComp.length ? withComp.reduce((s, a) => s + a.totals.completionRate, 0) / withComp.length : 0
+  const top5 = [...scoped].sort((a, b) => b.totals.views - a.totals.views).slice(0, 5)
+  const stamp = new Date().toISOString().slice(0, 10)
+  const rangeLabel = RANGE_LABELS[state.range] || '全部文章'
+
+  const lines = [
+    `# 公众号数据复盘（${rangeLabel} · ${stamp}）`,
+    '',
+    `- **有效文章**：${scoped.length} 篇`,
+    `- **总阅读量**：${totalViews.toLocaleString('zh-CN')}`,
+    `- **总互动量**：${totalInter.toLocaleString('zh-CN')}`,
+    `- **平均完读率**：${(avgComp * 100).toFixed(1)}%`,
+    ...(state.privacy
+      ? []
+      : [
+          `- **粉丝总数**：${data.audience?.totalFollowers || 0}（近 30 日净增 ${data.audience?.netGain30d || 0}）`,
+          `- **近 30 日流量主收入**：¥${Number(data.revenue?.total30d || 0).toFixed(2)}（曝光 ${data.revenue?.exposureCount || 0}）`,
+        ]),
+    '',
+    '## Top 5 文章',
+    '',
+    '| 标题 | 发布日期 | 阅读量 | 完读率 | 互动率 |',
+    '| :--- | :---: | ---: | ---: | ---: |',
+    ...top5.map(a => `| ${a.title.replace(/\|/g, '｜')} | ${getArticlePublishedAt(a) || '—'} | ${a.totals.views} | ${a.totals.completionRate ? `${(a.totals.completionRate * 100).toFixed(1)}%` : '—'} | ${(a.interactionRate * 100).toFixed(1)}% |`),
+    '',
+    '> Exported by c7s (Local-First Creator Analytics)',
+  ]
+  downloadBlob(`c7s-summary-${state.range}-${stamp}.md`, lines.join('\n'), 'text/markdown;charset=utf-8')
+}
+
+async function exportJsonBackup() {
+  const res = await fetch('/api/export')
+  const json = await res.json()
+  const stamp = new Date().toISOString().slice(0, 10)
+  downloadBlob(`c7s-backup-${stamp}.json`, JSON.stringify(json, null, 2), 'application/json;charset=utf-8')
+}
+
+function exportShareCardPng() {
+  const data = state.data
+  if (!data) return
+  const scoped = (state.scopedArticles || []).filter(a => a.totals.views > 0)
+  const totalViews = scoped.reduce((s, a) => s + a.totals.views, 0)
+  const totalInter = scoped.reduce((s, a) => s + a.interactions, 0)
+  const withComp = scoped.filter(a => a.totals.completionRate > 0)
+  const avgComp = withComp.length ? withComp.reduce((s, a) => s + a.totals.completionRate, 0) / withComp.length : 0
+  const top3 = [...scoped].sort((a, b) => b.totals.views - a.totals.views).slice(0, 3)
+  const rangeLabel = RANGE_LABELS[state.range] || '全部文章'
+  const stamp = new Date().toISOString().slice(0, 10)
+
+  const scale = 2
+  const W = 720
+  const H = 460
+  const canvas = document.createElement('canvas')
+  canvas.width = W * scale
+  canvas.height = H * scale
+  const ctx = canvas.getContext('2d')
+  ctx.scale(scale, scale)
+
+  // Clean minimal background
+  const isDark = document.documentElement.dataset.theme === 'dark'
+  ctx.fillStyle = isDark ? '#0f172a' : '#ffffff'
+  ctx.fillRect(0, 0, W, H)
+
+  // Subtle top accent bar
+  ctx.fillStyle = '#07c160'
+  ctx.fillRect(0, 0, W, 5)
+
+  // Header
+  ctx.fillStyle = isDark ? '#f8fafc' : '#0f172a'
+  ctx.font = '600 22px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.fillText(`微信公众号创作复盘 · ${rangeLabel}`, 36, 56)
+
+  ctx.fillStyle = isDark ? '#94a3b8' : '#64748b'
+  ctx.font = '400 13px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.fillText(`数据截止 ${stamp} · 有效文章 ${scoped.length} 篇`, 36, 80)
+
+  // KPI cards row
+  const kpis = [
+    { label: '总阅读量', val: fmtNum(totalViews) },
+    { label: '总互动量', val: fmtNum(totalInter) },
+    { label: '平均完读率', val: fmtPct(avgComp) },
+    {
+      label: state.privacy ? '互动率均值' : '近30日收益',
+      val: state.privacy
+        ? fmtPct(scoped.length ? scoped.reduce((s, a) => s + a.interactionRate, 0) / scoped.length : 0)
+        : `¥${Number(data.revenue?.total30d || 0).toFixed(2)}`,
+    },
+  ]
+  const cardW = 152
+  const gap = 14
+  kpis.forEach((k, idx) => {
+    const x = 36 + idx * (cardW + gap)
+    const y = 104
+    ctx.fillStyle = isDark ? '#1e293b' : '#f8fafc'
+    ctx.beginPath()
+    ctx.roundRect(x, y, cardW, 82, 10)
+    ctx.fill()
+    ctx.fillStyle = isDark ? '#94a3b8' : '#64748b'
+    ctx.font = '400 12px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.fillText(k.label, x + 16, y + 28)
+    ctx.fillStyle = isDark ? '#f8fafc' : '#0f172a'
+    ctx.font = '700 24px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.fillText(k.val, x + 16, y + 62)
+  })
+
+  // Top 3 section
+  ctx.fillStyle = isDark ? '#94a3b8' : '#64748b'
+  ctx.font = '500 13px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.fillText('阅读表现 Top 3', 36, 224)
+
+  top3.forEach((a, idx) => {
+    const y = 242 + idx * 52
+    ctx.fillStyle = isDark ? '#1e293b' : '#f8fafc'
+    ctx.beginPath()
+    ctx.roundRect(36, y, W - 72, 42, 8)
+    ctx.fill()
+
+    const title = a.title.length > 26 ? `${a.title.slice(0, 26)}…` : a.title
+    ctx.fillStyle = isDark ? '#f1f5f9' : '#0f172a'
+    ctx.font = '500 14px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.fillText(`${idx + 1}. ${title}`, 52, y + 26)
+
+    const rightText = `${fmtNum(a.totals.views)} 读 · 完读 ${a.totals.completionRate ? fmtPct(a.totals.completionRate) : '—'}`
+    ctx.fillStyle = '#07c160'
+    ctx.font = '600 13px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif'
+    ctx.textAlign = 'right'
+    ctx.fillText(rightText, W - 52, y + 26)
+    ctx.textAlign = 'left'
+  })
+
+  // Subtle footer watermark
+  ctx.fillStyle = isDark ? '#475569' : '#94a3b8'
+  ctx.font = '400 12px -apple-system, "PingFang SC", "Microsoft YaHei", sans-serif'
+  ctx.fillText('c7s · Local-First Creator Analytics', 36, H - 24)
+
+  canvas.toBlob((blob) => {
+    if (!blob) return
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    a.href = url
+    a.download = `c7s-card-${state.range}-${stamp}.png`
+    a.click()
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+  }, 'image/png')
+}
+
+// Sync & export popovers
 const syncPopover = $('#syncPopover')
+const exportPopover = $('#exportPopover')
 $('#btnSyncLogs').addEventListener('click', (e) => {
   e.stopPropagation()
+  exportPopover.classList.add('hidden')
   syncPopover.classList.toggle('hidden')
+})
+$('#btnExport').addEventListener('click', (e) => {
+  e.stopPropagation()
+  syncPopover.classList.add('hidden')
+  exportPopover.classList.toggle('hidden')
 })
 document.addEventListener('click', (e) => {
   if (!syncPopover.classList.contains('hidden') && !e.target.closest('.sync-popover-wrap')) {
     syncPopover.classList.add('hidden')
+  }
+  if (!exportPopover.classList.contains('hidden') && !e.target.closest('.sync-popover-wrap')) {
+    exportPopover.classList.add('hidden')
+  }
+})
+
+$('#btnExportCard').addEventListener('click', () => { exportPopover.classList.add('hidden'); exportShareCardPng() })
+$('#btnExportCsv').addEventListener('click', () => { exportPopover.classList.add('hidden'); exportCsv() })
+$('#btnExportMd').addEventListener('click', () => { exportPopover.classList.add('hidden'); exportMarkdown() })
+$('#btnExportJson').addEventListener('click', () => { exportPopover.classList.add('hidden'); exportJsonBackup() })
+
+$('#btnPrivacy').addEventListener('click', () => applyPrivacy(!state.privacy))
+
+$('#rankTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('.mini-tab')
+  if (!btn) return
+  applyRankTab(btn.dataset.rank)
+})
+
+$('#btnSaveNote').addEventListener('click', async () => {
+  const art = state.activeDrawerArticle
+  if (!art) return
+  const note = $('#drawerNoteInput').value.trim()
+  const statusEl = $('#drawerNoteStatus')
+  statusEl.textContent = '保存中...'
+  try {
+    const res = await fetch('/api/note', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ articleSlug: art.slug, note }),
+    })
+    if (!res.ok) throw new Error('Save failed')
+    art.note = note
+    statusEl.textContent = '已保存到本地'
+    renderTable(state.scopedArticles)
+  }
+  catch {
+    statusEl.textContent = '保存失败'
   }
 })
 
@@ -856,11 +1227,13 @@ $('#manualForm').addEventListener('submit', async (e) => {
   await fetchDashboard()
 })
 
-// Init theme, persisted tab & smart refresh
+// Init theme, privacy, persisted tab & smart refresh
 if (localStorage.getItem('doocs-analytics-theme') === 'dark') {
   document.documentElement.dataset.theme = 'dark'
 }
+applyPrivacy(state.privacy)
 applyInsightTab(state.insightTab)
+applyRankTab(state.rankTab)
 fetchDashboard({ force: true })
 setInterval(() => fetchDashboard({ force: false }), 15000)
 document.addEventListener('visibilitychange', () => {
