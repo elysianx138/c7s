@@ -1,7 +1,13 @@
 const state = {
   platform: 'all',
+  range: 'all', // 'all' | '30d' | '7d'
   query: '',
+  hideZero: localStorage.getItem('c7s-hide-zero') !== 'false',
+  sortBy: 'views',
+  sortDir: 'desc',
+  insightTab: 'demo', // 'demo' | 'region' | 'radar'
   data: null,
+  scopedArticles: [],
 }
 
 const PLATFORM_NAMES = {
@@ -41,8 +47,8 @@ function escapeHtml(s = '') {
 function showTooltip(evt, html) {
   tooltip.innerHTML = html
   tooltip.classList.remove('hidden')
-  const x = Math.min(window.innerWidth - 200, evt.clientX + 12)
-  const y = Math.max(12, evt.clientY - 36)
+  const x = Math.min(window.innerWidth - 230, evt.clientX + 12)
+  const y = Math.max(12, evt.clientY - 40)
   tooltip.style.left = `${x}px`
   tooltip.style.top = `${y}px`
 }
@@ -51,76 +57,220 @@ function hideTooltip() {
   tooltip.classList.add('hidden')
 }
 
-// 1. Line Chart (SVG)
-function renderLineChart(trend) {
-  const box = $('#lineChart')
-  if (!trend || trend.length === 0) {
-    box.innerHTML = '<div class="empty-state">暂无趋势数据，点击右上角「加载示例数据」或通过插件同步公众号数据</div>'
+function getArticlePublishedAt(article) {
+  const pList = Object.values(article.platforms || {})
+  const dates = pList.map(p => p.publishedAt).filter(Boolean).sort()
+  return dates[0] || ''
+}
+
+function getArticleUrl(article) {
+  const pList = Object.values(article.platforms || {})
+  return pList.map(p => p.url).find(Boolean) || ''
+}
+
+function filterByRange(articles, range) {
+  if (range === 'all') return articles || []
+  const days = range === '7d' ? 7 : 30
+  const cutoff = Date.now() - days * 86400_000
+  return (articles || []).filter((a) => {
+    const pub = getArticlePublishedAt(a)
+    if (!pub) return false
+    const ts = new Date(`${pub}T00:00:00`).getTime()
+    return Number.isFinite(ts) && ts >= cutoff
+  })
+}
+
+function computeMedian(nums) {
+  if (!nums.length) return 0
+  const sorted = [...nums].sort((a, b) => a - b)
+  const mid = Math.floor(sorted.length / 2)
+  return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
+}
+
+// 1. Quadrant Scatter Chart: Views (log10) x Completion Rate (SVG)
+function renderQuadrantChart(articles) {
+  const box = $('#quadrantChart')
+  const desc = $('#quadrantDesc')
+  const pts = (articles || []).filter(a => Number(a.totals?.views || 0) > 0 && Number(a.totals?.completionRate || 0) > 0)
+
+  if (pts.length === 0) {
+    box.innerHTML = '<div class="empty-state">当前时间范围内暂无同时包含阅读量与完读率的文章</div>'
     return
   }
 
   const W = 620
-  const H = 240
-  const pad = { top: 20, right: 20, bottom: 32, left: 48 }
+  const H = 250
+  const pad = { top: 22, right: 24, bottom: 34, left: 48 }
   const innerW = W - pad.left - pad.right
   const innerH = H - pad.top - pad.bottom
 
-  const maxV = Math.max(...trend.map(t => t.views), 10)
-  const maxI = Math.max(...trend.map(t => t.interactions), 10)
-  const xOf = idx => pad.left + (trend.length === 1 ? innerW / 2 : (idx / (trend.length - 1)) * innerW)
-  const yViews = v => pad.top + innerH - (v / maxV) * innerH
-  const yInter = v => pad.top + innerH - (v / maxI) * innerH * 0.72
+  const viewsArr = pts.map(a => a.totals.views)
+  const compArr = pts.map(a => a.totals.completionRate)
+  const medViews = computeMedian(viewsArr)
+  const avgComp = compArr.reduce((s, v) => s + v, 0) / compArr.length
 
-  const gridLines = [0, 0.25, 0.5, 0.75, 1].map((r) => {
-    const y = pad.top + innerH * (1 - r)
-    const val = Math.round(maxV * r)
+  const minLog = Math.log10(Math.max(1, Math.min(...viewsArr)))
+  const maxLog = Math.log10(Math.max(10, Math.max(...viewsArr)))
+  const logSpan = Math.max(0.5, maxLog - minLog)
+  const xOf = v => pad.left + ((Math.log10(Math.max(1, v)) - minLog) / logSpan) * innerW
+
+  const maxComp = Math.min(1, Math.max(0.6, Math.ceil(Math.max(...compArr) * 10) / 10))
+  const yOf = r => pad.top + innerH - (Math.min(maxComp, r) / maxComp) * innerH
+
+  const mx = xOf(medViews)
+  const my = yOf(avgComp)
+
+  if (desc) {
+    desc.textContent = `基准线：中位阅读 ${fmtNum(Math.round(medViews))} · 均值完读 ${fmtPct(avgComp)} · 点击圆点看详情`
+  }
+
+  // Y grid
+  const yTicks = [0, 0.25, 0.5, 0.75, 1].map(f => f * maxComp)
+  const yGrid = yTicks.map((r) => {
+    const y = yOf(r)
     return `
-      <line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="var(--border)" stroke-dasharray="3 3" />
-      <text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="var(--text-muted)">${fmtNum(val)}</text>
+      <line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="var(--border)" stroke-dasharray="2 3" opacity="0.7" />
+      <text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="var(--text-muted)">${Math.round(r * 100)}%</text>
     `
   }).join('')
 
-  const viewsPts = trend.map((t, i) => `${xOf(i)},${yViews(t.views)}`).join(' ')
-  const interPts = trend.map((t, i) => `${xOf(i)},${yInter(t.interactions)}`).join(' ')
-  const areaPath = `M ${xOf(0)},${pad.top + innerH} L ${trend.map((t, i) => `${xOf(i)},${yViews(t.views)}`).join(' L ')} L ${xOf(trend.length - 1)},${pad.top + innerH} Z`
-
-  const xLabels = trend.map((t, i) => {
-    if (trend.length > 8 && i % 2 === 1 && i !== trend.length - 1) return ''
-    return `<text x="${xOf(i)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="var(--text-muted)">${t.date.slice(5)}</text>`
+  // X log ticks
+  const rawTicks = [10, 50, 100, 300, 1000, 3000, 10000, 30000]
+  const xTicks = rawTicks.filter(v => v >= Math.min(...viewsArr) * 0.8 && v <= Math.max(...viewsArr) * 1.2)
+  const xGrid = xTicks.map((v) => {
+    const x = xOf(v)
+    if (x < pad.left + 8 || x > W - pad.right - 8) return ''
+    return `<text x="${x}" y="${H - 10}" text-anchor="middle" font-size="11" fill="var(--text-muted)">${fmtNum(v)}</text>`
   }).join('')
 
-  const dots = trend.map((t, i) => `
-    <circle class="pt" data-idx="${i}" cx="${xOf(i)}" cy="${yViews(t.views)}" r="4" fill="var(--primary)" stroke="var(--surface)" stroke-width="2" />
-    <circle class="pt" data-idx="${i}" cx="${xOf(i)}" cy="${yInter(t.interactions)}" r="3.5" fill="var(--accent)" stroke="var(--surface)" stroke-width="1.5" />
-  `).join('')
+  // Neutral quadrant corner labels (no prescriptive judgments)
+  const quadLabels = `
+    <text x="${W - pad.right - 4}" y="${pad.top + 12}" text-anchor="end" font-size="11" fill="var(--primary)" opacity="0.85">高阅读 · 高完读</text>
+    <text x="${pad.left + 6}" y="${pad.top + 12}" text-anchor="start" font-size="11" fill="var(--text-muted)" opacity="0.85">低阅读 · 高完读</text>
+    <text x="${W - pad.right - 4}" y="${pad.top + innerH - 6}" text-anchor="end" font-size="11" fill="var(--text-muted)" opacity="0.85">高阅读 · 低完读</text>
+    <text x="${pad.left + 6}" y="${pad.top + innerH - 6}" text-anchor="start" font-size="11" fill="var(--text-muted)" opacity="0.75">低阅读 · 低完读</text>
+  `
+
+  // Reference lines
+  const refLines = `
+    <line x1="${mx}" y1="${pad.top}" x2="${mx}" y2="${pad.top + innerH}" stroke="var(--text-muted)" stroke-dasharray="4 4" stroke-width="1.2" opacity="0.55" />
+    <line x1="${pad.left}" y1="${my}" x2="${W - pad.right}" y2="${my}" stroke="var(--text-muted)" stroke-dasharray="4 4" stroke-width="1.2" opacity="0.55" />
+  `
+
+  const circles = pts.map((a, idx) => {
+    const x = xOf(a.totals.views)
+    const y = yOf(a.totals.completionRate)
+    const isTopRight = a.totals.views >= medViews && a.totals.completionRate >= avgComp
+    const r = Math.max(4.5, Math.min(9, 4 + Math.log10(Math.max(1, a.interactions + 1)) * 2))
+    const fill = isTopRight ? 'var(--primary)' : 'var(--accent)'
+    return `<circle class="q-pt" data-idx="${idx}" cx="${x}" cy="${y}" r="${r.toFixed(1)}" fill="${fill}" fill-opacity="0.78" stroke="var(--surface)" stroke-width="1.5" />`
+  }).join('')
 
   box.innerHTML = `
     <svg viewBox="0 0 ${W} ${H}">
-      <defs>
-        <linearGradient id="viewsFill" x1="0" y1="0" x2="0" y2="1">
-          <stop offset="0%" stop-color="var(--primary)" stop-opacity="0.22" />
-          <stop offset="100%" stop-color="var(--primary)" stop-opacity="0.01" />
-        </linearGradient>
-      </defs>
-      ${gridLines}
-      <path d="${areaPath}" fill="url(#viewsFill)" />
-      <polyline points="${viewsPts}" fill="none" stroke="var(--primary)" stroke-width="2.2" stroke-linejoin="round" />
-      <polyline points="${interPts}" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="4 3" stroke-linejoin="round" />
-      ${xLabels}
-      ${dots}
+      ${yGrid}
+      ${refLines}
+      ${quadLabels}
+      ${xGrid}
+      ${circles}
     </svg>
   `
 
-  box.querySelectorAll('.pt').forEach((el) => {
+  box.querySelectorAll('.q-pt').forEach((el) => {
+    const a = pts[Number(el.dataset.idx)]
     el.addEventListener('mousemove', (evt) => {
-      const t = trend[Number(el.dataset.idx)]
-      showTooltip(evt, `<strong>${t.date}</strong><br/>阅读：${fmtNum(t.views)} · 互动：${fmtNum(t.interactions)}`)
+      showTooltip(evt, `<strong>${escapeHtml(a.title)}</strong><br/>阅读：${fmtNum(a.totals.views)} · 完读：${fmtPct(a.totals.completionRate)} · 互动：${fmtNum(a.interactions)}`)
+    })
+    el.addEventListener('mouseleave', hideTooltip)
+    el.addEventListener('click', () => openArticleDrawer(a))
+  })
+}
+
+// 2. Revenue & Exposure Dual Chart (SVG)
+function renderRevenueChart(revenue) {
+  const box = $('#revenueChart')
+  const daily = Array.isArray(revenue?.daily) ? revenue.daily : []
+  if (!revenue || !revenue.enabled || daily.length === 0) {
+    box.innerHTML = '<div class="empty-state" style="padding:28px 12px">暂无近 30 日流量主每日收益明细</div>'
+    return
+  }
+
+  const W = 440
+  const H = 250
+  const pad = { top: 26, right: 44, bottom: 34, left: 48 }
+  const innerW = W - pad.left - pad.right
+  const innerH = H - pad.top - pad.bottom
+
+  const maxAmt = Math.max(...daily.map(d => Number(d.amount || 0)), 0.1)
+  const maxExp = Math.max(...daily.map(d => Number(d.exposureCount || 0)), 10)
+  const slotW = innerW / Math.max(daily.length, 1)
+  const barW = Math.min(42, Math.max(10, slotW * 0.44))
+
+  const cxOf = i => pad.left + slotW * (i + 0.5)
+  const yAmt = v => pad.top + innerH - (v / maxAmt) * innerH
+  const yExp = v => pad.top + innerH - (v / maxExp) * innerH * 0.84
+
+  const gridLines = [0, 0.5, 1].map((r) => {
+    const y = pad.top + innerH * (1 - r)
+    const amtLabel = `¥${(maxAmt * r).toFixed(2)}`
+    const expLabel = fmtNum(Math.round(maxExp * r))
+    return `
+      <line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="var(--border)" stroke-dasharray="3 3" />
+      <text x="${pad.left - 7}" y="${y + 4}" text-anchor="end" font-size="11" fill="var(--text-muted)">${amtLabel}</text>
+      <text x="${W - pad.right + 7}" y="${y + 4}" text-anchor="start" font-size="11" fill="var(--text-muted)">${expLabel}</text>
+    `
+  }).join('')
+
+  const bars = daily.map((d, i) => {
+    const amt = Number(d.amount || 0)
+    const x = cxOf(i) - barW / 2
+    const y = yAmt(amt)
+    const h = Math.max(3, pad.top + innerH - y)
+    const label = daily.length <= 10
+      ? `<text x="${cxOf(i)}" y="${y - 6}" text-anchor="middle" font-size="11" font-weight="600" fill="var(--text)">¥${amt.toFixed(2)}</text>`
+      : ''
+    return `
+      <g class="rev-col" data-idx="${i}">
+        <rect x="${x}" y="${y}" width="${barW}" height="${h}" rx="4" fill="var(--primary)" opacity="0.86" />
+        ${label}
+      </g>
+    `
+  }).join('')
+
+  const expPts = daily.map((d, i) => `${cxOf(i)},${yExp(Number(d.exposureCount || 0))}`).join(' ')
+  const expDots = daily.map((d, i) => `
+    <circle class="rev-col" data-idx="${i}" cx="${cxOf(i)}" cy="${yExp(Number(d.exposureCount || 0))}" r="4" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.8" />
+  `).join('')
+
+  const xLabels = daily.map((d, i) => {
+    if (daily.length > 10 && i % 2 === 1 && i !== daily.length - 1) return ''
+    return `<text x="${cxOf(i)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="var(--text-muted)">${String(d.date || '').slice(5)}</text>`
+  }).join('')
+
+  box.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}">
+      ${gridLines}
+      ${bars}
+      ${daily.length > 1 ? `<polyline points="${expPts}" fill="none" stroke="var(--amber)" stroke-width="2" stroke-linejoin="round" />` : ''}
+      ${expDots}
+      ${xLabels}
+    </svg>
+  `
+
+  box.querySelectorAll('.rev-col').forEach((el) => {
+    el.addEventListener('mousemove', (evt) => {
+      const d = daily[Number(el.dataset.idx)]
+      const amt = Number(d.amount || 0)
+      const exp = Number(d.exposureCount || 0)
+      const clk = Number(d.clickCount || 0)
+      const dayEcpm = exp > 0 ? ((amt / exp) * 1000).toFixed(2) : '0.00'
+      showTooltip(evt, `<strong>${escapeHtml(d.date)}</strong><br/>收益：¥${amt.toFixed(2)} · 曝光：${fmtNum(exp)}<br/>点击：${fmtNum(clk)} · eCPM：¥${dayEcpm}`)
     })
     el.addEventListener('mouseleave', hideTooltip)
   })
 }
 
-// 2. Radar Chart (SVG)
+// 3. Radar Chart (SVG)
 function renderRadarChart(radar) {
   const box = $('#radarChart')
   if (!radar || radar.length === 0) {
@@ -128,10 +278,10 @@ function renderRadarChart(radar) {
     return
   }
 
-  const size = 260
+  const size = 250
   const cx = size / 2
   const cy = size / 2
-  const radius = 84
+  const radius = 80
   const n = radar.length
   const angleOf = i => -Math.PI / 2 + (i * 2 * Math.PI) / n
 
@@ -168,7 +318,7 @@ function renderRadarChart(radar) {
   }).join('')
 
   box.innerHTML = `
-    <svg viewBox="0 0 ${size} ${size}" style="max-width:270px">
+    <svg viewBox="0 0 ${size} ${size}" style="max-width:255px">
       ${rings}
       ${axes}
       <polygon points="${polyPts}" fill="var(--primary-soft)" stroke="var(--primary)" stroke-width="2" />
@@ -185,25 +335,29 @@ function renderRadarChart(radar) {
   })
 }
 
-// 3. Horizontal Bar Chart (SVG)
+// 4. Horizontal Bar Chart (SVG)
 function renderBarChart(articles) {
   const box = $('#barChart')
-  const top = (articles || []).filter(a => a.totals.views > 0).slice(0, 7)
+  const top = [...(articles || [])]
+    .filter(a => a.totals.views > 0)
+    .sort((a, b) => b.totals.views - a.totals.views)
+    .slice(0, 7)
+
   if (top.length === 0) {
-    box.innerHTML = '<div class="empty-state">同步数据后将在这里展示各篇文章阅读排行</div>'
+    box.innerHTML = '<div class="empty-state">当前时间范围内暂无阅读排行数据</div>'
     return
   }
 
   const W = 620
   const rowH = 34
-  const H = top.length * rowH + 16
+  const H = top.length * rowH + 14
   const labelW = 195
   const rightPad = 62
   const barMaxW = W - labelW - rightPad
   const maxV = Math.max(...top.map(a => a.totals.views), 1)
 
   const rows = top.map((a, idx) => {
-    const y = 10 + idx * rowH
+    const y = 8 + idx * rowH
     const bw = Math.max(4, (a.totals.views / maxV) * barMaxW)
     const shortTitle = a.title.length > 14 ? `${a.title.slice(0, 14)}…` : a.title
     return `
@@ -219,18 +373,19 @@ function renderBarChart(articles) {
   box.innerHTML = `<svg viewBox="0 0 ${W} ${H}">${rows}</svg>`
 
   box.querySelectorAll('.bar-row').forEach((el) => {
+    const a = top[Number(el.dataset.idx)]
     el.addEventListener('mousemove', (evt) => {
-      const a = top[Number(el.dataset.idx)]
       showTooltip(evt, `<strong>${escapeHtml(a.title)}</strong><br/>阅读：${fmtNum(a.totals.views)} · 互动：${fmtNum(a.interactions)} · 完读：${fmtPct(a.totals.completionRate)}`)
     })
     el.addEventListener('mouseleave', hideTooltip)
+    el.addEventListener('click', () => openArticleDrawer(a))
   })
 }
 
 function renderSyncLogs(logs) {
   const box = $('#syncLogs')
   if (!logs || logs.length === 0) {
-    box.innerHTML = '<div class="empty-state">暂无同步记录<br/>安装浏览器插件后可一键或定时拉取公众号数据</div>'
+    box.innerHTML = '<div class="empty-state" style="padding:18px 8px">暂无同步记录</div>'
     return
   }
   const sourceLabel = { extension: '插件手动', schedule: '定时拉取', manual: '手动录入', demo: '示例数据' }
@@ -245,21 +400,65 @@ function renderSyncLogs(logs) {
   `).join('')
 }
 
+function getSortValue(article, key) {
+  if (key === 'publishedAt') return getArticlePublishedAt(article)
+  if (key === 'interactionRate') return Number(article.interactionRate || 0)
+  return Number(article.totals?.[key] || 0)
+}
+
+function updateSortHeaders() {
+  document.querySelectorAll('.data-table th.sortable').forEach((th) => {
+    const active = th.dataset.sort === state.sortBy
+    th.classList.toggle('sort-active', active)
+    const icon = th.querySelector('.sort-icon')
+    if (icon) {
+      icon.textContent = active ? (state.sortDir === 'desc' ? '↓' : '↑') : ''
+    }
+  })
+}
+
 function renderTable(articles) {
   const tbody = $('#articleTableBody')
+  const summaryEl = $('#tableSummary')
   const q = state.query.trim().toLowerCase()
-  const rows = (articles || []).filter(a => !q || a.title.toLowerCase().includes(q))
+  const allList = articles || []
+  const filtered = allList.filter((a) => {
+    if (state.hideZero && Number(a.totals?.views || 0) <= 0) return false
+    if (q && !a.title.toLowerCase().includes(q)) return false
+    return true
+  })
+
+  const dir = state.sortDir === 'desc' ? -1 : 1
+  const rows = [...filtered].sort((a, b) => {
+    const va = getSortValue(a, state.sortBy)
+    const vb = getSortValue(b, state.sortBy)
+    if (typeof va === 'string' || typeof vb === 'string') {
+      const cmp = String(va).localeCompare(String(vb))
+      if (cmp !== 0) return cmp * dir
+    }
+    else if (va !== vb) {
+      return (va - vb) * dir
+    }
+    return b.totals.views - a.totals.views
+  })
+
+  updateSortHeaders()
+  if (summaryEl) {
+    const hiddenZeroCount = allList.filter(a => Number(a.totals?.views || 0) <= 0).length
+    summaryEl.textContent = `当前显示 ${rows.length} / ${allList.length} 篇${state.hideZero && hiddenZeroCount > 0 ? `（已隐藏 ${hiddenZeroCount} 篇 0 阅读稿件）` : ''} · 点击表头排序 · 点击行看详情`
+  }
 
   if (rows.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="9" class="empty-state">没有匹配的文章</td></tr>'
+    tbody.innerHTML = '<tr><td colspan="10" class="empty-state">没有匹配的文章（可切换时间范围或取消勾选「隐藏 0 阅读」）</td></tr>'
     return
   }
 
-  tbody.innerHTML = rows.map((a) => {
+  tbody.innerHTML = rows.map((a, idx) => {
     const pKeys = Object.keys(a.platforms || {})
     const badges = pKeys.length
       ? pKeys.map(p => `<span class="badge badge-${p}">${PLATFORM_NAMES[p] || p}</span>`).join('')
       : '<span class="badge badge-muted">未同步</span>'
+    const publishedAt = getArticlePublishedAt(a) || '—'
     const lastSync = pKeys.length
       ? fmtTime(Math.max(...pKeys.map(p => new Date(a.platforms[p].capturedAt).getTime())))
       : '—'
@@ -268,12 +467,13 @@ function renderTable(articles) {
       : '平台抓取（未绑定本地稿件）'
 
     return `
-      <tr>
+      <tr data-row-idx="${idx}">
         <td>
           <div class="article-title">${escapeHtml(a.title)}</div>
           <div class="article-meta">${meta}</div>
         </td>
         <td><div class="platform-badges">${badges}</div></td>
+        <td style="color:var(--text-muted);white-space:nowrap;font-variant-numeric:tabular-nums">${escapeHtml(publishedAt)}</td>
         <td class="num"><strong>${fmtNum(a.totals.views)}</strong></td>
         <td class="num">${fmtNum(a.totals.likes)}</td>
         <td class="num">${fmtNum(a.totals.shares)}</td>
@@ -284,6 +484,13 @@ function renderTable(articles) {
       </tr>
     `
   }).join('')
+
+  tbody.querySelectorAll('tr[data-row-idx]').forEach((tr) => {
+    tr.addEventListener('click', () => {
+      const a = rows[Number(tr.dataset.rowIdx)]
+      if (a) openArticleDrawer(a)
+    })
+  })
 }
 
 function renderDistBars(container, list, color = 'var(--primary)') {
@@ -316,7 +523,7 @@ function renderPersonaAndRevenue(audience, revenue) {
     followerBadge.textContent = totalF > 0
       ? `粉丝 ${fmtNum(totalF)}${netF ? ` (${netF > 0 ? '+' : ''}${netF})` : ''}`
       : `近30日净增 ${netF}`
-    personaMeta.textContent = `最近画像同步：${fmtTime(audience.capturedAt)}`
+    personaMeta.textContent = `画像同步于 ${fmtTime(audience.capturedAt)}`
 
     if (audience.genders && audience.genders.length > 0) {
       const colors = { 男: '#3b82f6', 女: '#ec4899', 未知: '#94a3b8' }
@@ -344,7 +551,7 @@ function renderPersonaAndRevenue(audience, revenue) {
   }
 
   if (revenue) {
-    revenueBadge.textContent = `近30日 ¥${Number(revenue.total30d || 0).toFixed(2)}`
+    revenueBadge.textContent = `¥${Number(revenue.total30d || 0).toFixed(2)}`
     revenueBadge.className = revenue.enabled ? 'badge badge-wechat' : 'badge badge-muted'
     const parts = []
     if (revenue.exposureCount > 0) parts.push(`曝光 ${fmtNum(revenue.exposureCount)}`)
@@ -352,34 +559,151 @@ function renderPersonaAndRevenue(audience, revenue) {
     if (revenue.ecpm > 0) parts.push(`eCPM ¥${Number(revenue.ecpm).toFixed(2)}`)
     revenueMeta.textContent = parts.length > 0
       ? `微信流量主 · ${parts.join(' · ')}`
-      : (revenue.note || '按平台原生变现/流量主接口拉取')
+      : (revenue.note || '按平台原生流量主接口拉取')
   }
   else {
     revenueBadge.textContent = '¥0.00'
     revenueBadge.className = 'badge badge-muted'
-    revenueMeta.textContent = '按平台原生变现/流量主接口拉取'
+    revenueMeta.textContent = '按平台原生流量主接口拉取'
   }
+  renderRevenueChart(revenue)
+}
+
+// Single Article Detail Drawer (objective metrics & mean comparison only)
+function openArticleDrawer(article) {
+  const backdrop = $('#articleDrawerBackdrop')
+  const pKeys = Object.keys(article.platforms || {})
+  $('#drawerBadges').innerHTML = pKeys.length
+    ? pKeys.map(p => `<span class="badge badge-${p}">${PLATFORM_NAMES[p] || p}</span>`).join('')
+    : '<span class="badge badge-muted">未同步</span>'
+  $('#drawerTitle').textContent = article.title
+  const pub = getArticlePublishedAt(article)
+  const localInfo = article.isLocal ? ` · 本地稿件 ${article.wordCount} 字 / ${article.imageCount} 图` : ''
+  $('#drawerMeta').textContent = `${pub ? `发布于 ${pub}` : '暂无发布日期'}${localInfo}`
+
+  const shareRate = article.totals.views > 0 ? article.totals.shares / article.totals.views : 0
+  const metricsHtml = [
+    { label: '阅读量', val: fmtNum(article.totals.views) },
+    { label: '完读率', val: article.totals.completionRate ? fmtPct(article.totals.completionRate) : '—' },
+    { label: '互动率', val: article.totals.views ? fmtPct(article.interactionRate) : '—' },
+    { label: '点赞 / 转发', val: `${fmtNum(article.totals.likes)} / ${fmtNum(article.totals.shares)}` },
+    { label: '读后涨粉', val: fmtNum(article.totals.followers) },
+    { label: '转发率', val: article.totals.views ? fmtPct(shareRate) : '—' },
+  ].map(m => `
+    <div class="drawer-metric">
+      <div class="drawer-metric-label">${m.label}</div>
+      <div class="drawer-metric-val">${m.val}</div>
+    </div>
+  `).join('')
+  $('#drawerMetrics').innerHTML = metricsHtml
+
+  // Compare against scoped baseline
+  const tracked = (state.scopedArticles || []).filter(a => a.totals.views > 0)
+  const avgViews = tracked.length ? tracked.reduce((s, a) => s + a.totals.views, 0) / tracked.length : 0
+  const withComp = tracked.filter(a => a.totals.completionRate > 0)
+  const avgComp = withComp.length ? withComp.reduce((s, a) => s + a.totals.completionRate, 0) / withComp.length : 0
+  const avgInter = tracked.length ? tracked.reduce((s, a) => s + a.interactionRate, 0) / tracked.length : 0
+
+  const viewRatio = avgViews > 0 ? article.totals.views / avgViews : 0
+  const compDiff = (article.totals.completionRate && avgComp) ? (article.totals.completionRate - avgComp) * 100 : null
+  const interDiff = (article.totals.views && avgInter) ? (article.interactionRate - avgInter) * 100 : null
+
+  const compareRows = [
+    {
+      label: `阅读量（均值 ${fmtNum(Math.round(avgViews))}）`,
+      text: avgViews > 0 ? `${viewRatio.toFixed(2)}x` : '—',
+      cls: viewRatio >= 1 ? 'compare-pos' : 'compare-neg',
+    },
+    {
+      label: `完读率（均值 ${fmtPct(avgComp)}）`,
+      text: compDiff !== null ? `${compDiff >= 0 ? '+' : ''}${compDiff.toFixed(1)} pp` : '—',
+      cls: compDiff === null ? 'compare-neu' : (compDiff >= 0 ? 'compare-pos' : 'compare-neg'),
+    },
+    {
+      label: `互动率（均值 ${fmtPct(avgInter)}）`,
+      text: interDiff !== null ? `${interDiff >= 0 ? '+' : ''}${interDiff.toFixed(2)} pp` : '—',
+      cls: interDiff === null ? 'compare-neu' : (interDiff >= 0 ? 'compare-pos' : 'compare-neg'),
+    },
+  ]
+  $('#drawerCompare').innerHTML = compareRows.map(r => `
+    <div class="compare-row">
+      <span>${r.label}</span>
+      <span class="compare-val ${r.cls}">${r.text}</span>
+    </div>
+  `).join('')
+
+  const linkEl = $('#drawerLink')
+  const url = getArticleUrl(article)
+  if (url) {
+    linkEl.href = url
+    linkEl.classList.remove('hidden')
+  }
+  else {
+    linkEl.classList.add('hidden')
+  }
+
+  backdrop.classList.remove('hidden')
+}
+
+function closeArticleDrawer() {
+  $('#articleDrawerBackdrop').classList.add('hidden')
+}
+
+function renderScopedView() {
+  const data = state.data
+  if (!data) return
+
+  const scoped = filterByRange(data.articles, state.range)
+  state.scopedArticles = scoped
+
+  const withViews = scoped.filter(a => Number(a.totals?.views || 0) > 0)
+  const withComp = scoped.filter(a => Number(a.totals?.completionRate || 0) > 0)
+
+  const totalViews = scoped.reduce((s, a) => s + a.totals.views, 0)
+  const totalInteractions = scoped.reduce((s, a) => s + a.interactions, 0)
+  const totalShares = scoped.reduce((s, a) => s + a.totals.shares, 0)
+  const scopedFollowers = scoped.reduce((s, a) => s + a.totals.followers, 0)
+  const avgComp = withComp.length
+    ? withComp.reduce((s, a) => s + a.totals.completionRate, 0) / withComp.length
+    : 0
+
+  $('#kpiViews').textContent = fmtNum(totalViews)
+  $('#kpiTracked').textContent = `有效阅读 ${withViews.length} 篇 · 共 ${scoped.length} 篇`
+  $('#kpiInteractions').textContent = fmtNum(totalInteractions)
+  $('#kpiShares').textContent = `其中转发 ${fmtNum(totalShares)} 次`
+  $('#kpiCompletion').textContent = fmtPct(avgComp)
+  $('#kpiCompletionSub').textContent = withComp.length > 0
+    ? `基于 ${withComp.length} 篇有完读率文章`
+    : '当前范围暂无完读率数据'
+
+  const totalFans = Number(data.audience?.totalFollowers || 0)
+  const net30d = Number(data.audience?.netGain30d || 0)
+  $('#kpiFollowers').textContent = fmtNum(totalFans > 0 ? totalFans : scopedFollowers)
+  $('#kpiFollowersSub').textContent = totalFans > 0
+    ? `近 30 日净增 ${net30d >= 0 ? '+' : ''}${net30d}${scopedFollowers > 0 ? ` · 读后涨粉 ${scopedFollowers}` : ''}`
+    : `文章读后累计涨粉 ${scopedFollowers}`
+
+  const rev = data.revenue
+  const revTotal = rev ? Number(rev.total30d || 0) : Number(data.kpi.totalRevenue || 0)
+  $('#kpiRevenueValue').textContent = `¥${revTotal.toFixed(2)}`
+  $('#kpiRevenueSub').textContent = rev?.enabled
+    ? `曝光 ${fmtNum(rev.exposureCount || 0)} · eCPM ¥${Number(rev.ecpm || 0).toFixed(2)}`
+    : '未开通流量主或暂无数据'
+
+  renderQuadrantChart(scoped)
+  renderBarChart(scoped)
+  renderTable(scoped)
 }
 
 function renderAll(data) {
   state.data = data
-  $('#kpiViews').textContent = fmtNum(data.kpi.totalViews)
-  $('#kpiTracked').textContent = `已追踪 ${data.kpi.trackedCount} / ${data.kpi.articleCount} 篇文章`
-  $('#kpiInteractions').textContent = fmtNum(data.kpi.totalInteractions)
-  $('#kpiShares').textContent = `其中转发 ${fmtNum(data.kpi.totalShares)} 次`
-  $('#kpiCompletion').textContent = fmtPct(data.kpi.avgCompletionRate)
-  $('#kpiFollowers').textContent = fmtNum(data.kpi.totalFollowers)
-  $('#kpiRevenue').textContent = `预估收益 ¥${Number(data.kpi.totalRevenue || 0).toFixed(2)}`
-
-  $('#syncStatus').textContent = data.updatedAt ? `最近更新 ${fmtTime(data.updatedAt)}` : '等待数据同步'
+  $('#syncStatus').textContent = data.updatedAt ? `更新 ${fmtTime(data.updatedAt)}` : '等待同步'
   $('#btnDemo').textContent = data.hasDemoData ? '清空示例数据' : '加载示例数据'
 
-  renderLineChart(data.trend)
-  renderRadarChart(data.radar)
-  renderBarChart(data.articles)
   renderSyncLogs(data.syncLogs)
+  renderRadarChart(data.radar)
   renderPersonaAndRevenue(data.audience, data.revenue)
-  renderTable(data.articles)
+  renderScopedView()
 
   // Populate manual modal select
   const sel = $('#manualArticleSelect')
@@ -398,13 +722,78 @@ $('#platformTabs').addEventListener('click', (e) => {
   const btn = e.target.closest('.tab')
   if (!btn) return
   state.platform = btn.dataset.platform
-  document.querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el === btn))
+  $('#platformTabs').querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el === btn))
   fetchDashboard()
+})
+
+$('#rangeTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('.tab')
+  if (!btn) return
+  state.range = btn.dataset.range
+  $('#rangeTabs').querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el === btn))
+  renderScopedView()
+})
+
+$('#insightTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('.mini-tab')
+  if (!btn) return
+  state.insightTab = btn.dataset.tab
+  $('#insightTabs').querySelectorAll('.mini-tab').forEach(el => el.classList.toggle('active', el === btn))
+  $('#panelDemo').classList.toggle('hidden', state.insightTab !== 'demo')
+  $('#panelRegion').classList.toggle('hidden', state.insightTab !== 'region')
+  $('#panelRadar').classList.toggle('hidden', state.insightTab !== 'radar')
+})
+
+// Sync logs popover
+const syncPopover = $('#syncPopover')
+$('#btnSyncLogs').addEventListener('click', (e) => {
+  e.stopPropagation()
+  syncPopover.classList.toggle('hidden')
+})
+document.addEventListener('click', (e) => {
+  if (!syncPopover.classList.contains('hidden') && !e.target.closest('.sync-popover-wrap')) {
+    syncPopover.classList.add('hidden')
+  }
 })
 
 $('#searchInput').addEventListener('input', (e) => {
   state.query = e.target.value
-  if (state.data) renderTable(state.data.articles)
+  renderTable(state.scopedArticles)
+})
+
+const hideZeroCheckbox = $('#toggleHideZero')
+if (hideZeroCheckbox) {
+  hideZeroCheckbox.checked = state.hideZero
+  hideZeroCheckbox.addEventListener('change', (e) => {
+    state.hideZero = e.target.checked
+    localStorage.setItem('c7s-hide-zero', String(state.hideZero))
+    renderTable(state.scopedArticles)
+  })
+}
+
+document.querySelectorAll('.data-table th.sortable').forEach((th) => {
+  th.addEventListener('click', () => {
+    const key = th.dataset.sort
+    if (!key) return
+    if (state.sortBy === key) {
+      state.sortDir = state.sortDir === 'desc' ? 'asc' : 'desc'
+    }
+    else {
+      state.sortBy = key
+      state.sortDir = 'desc'
+    }
+    renderTable(state.scopedArticles)
+  })
+})
+
+// Drawer close events
+$('#btnCloseDrawer').addEventListener('click', closeArticleDrawer)
+$('#btnDrawerDone').addEventListener('click', closeArticleDrawer)
+$('#articleDrawerBackdrop').addEventListener('click', (e) => {
+  if (e.target.id === 'articleDrawerBackdrop') closeArticleDrawer()
+})
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') closeArticleDrawer()
 })
 
 $('#btnRefresh').addEventListener('click', fetchDashboard)

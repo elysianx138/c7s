@@ -12,7 +12,7 @@
       <div class="brand">
         <span class="brand-dot"></span>
         <span class="brand-name">c7s</span>
-        <span class="brand-tag">v0.2</span>
+        <span class="brand-tag">v0.3</span>
       </div>
       <nav class="platform-tabs" id="platformTabs" aria-label="平台筛选">
         <button class="tab active" data-platform="all">全部平台</button>
@@ -20,9 +20,26 @@
         <button class="tab" data-platform="toutiao">今日头条</button>
         <button class="tab" data-platform="sohu">搜狐号</button>
       </nav>
+      <nav class="platform-tabs range-tabs" id="rangeTabs" aria-label="时间范围">
+        <button class="tab active" data-range="all">全部</button>
+        <button class="tab" data-range="30d">近 30 天</button>
+        <button class="tab" data-range="7d">近 7 天</button>
+      </nav>
     </div>
     <div class="topbar-right">
-      <span class="sync-status" id="syncStatus">就绪</span>
+      <div class="sync-popover-wrap">
+        <button class="btn btn-ghost sync-pill" id="btnSyncLogs" title="查看同步记录">
+          <span class="sync-dot"></span>
+          <span id="syncStatus">就绪</span>
+        </button>
+        <div class="popover hidden" id="syncPopover">
+          <div class="popover-head">
+            <span>数据同步记录</span>
+            <button class="btn btn-xs btn-ghost" id="btnRefresh">刷新</button>
+          </div>
+          <div class="sync-log-list" id="syncLogs"></div>
+        </div>
+      </div>
       <button class="btn btn-ghost" id="btnDemo">加载示例数据</button>
       <button class="btn btn-primary" id="btnManual">+ 手动录入</button>
       <a class="btn btn-ghost" href="http://127.0.0.1:8800/?locale=zh-CN" target="_blank" rel="noreferrer">打开 Doocs</a>
@@ -31,12 +48,12 @@
   </header>
 
   <main class="container">
-    <!-- KPI Row -->
+    <!-- Layer 1: 30s Overview KPIs -->
     <section class="kpi-grid" id="kpiGrid">
       <article class="card kpi-card">
         <div class="kpi-label">总阅读量</div>
         <div class="kpi-value" id="kpiViews">0</div>
-        <div class="kpi-sub" id="kpiTracked">已追踪 0 / 0 篇文章</div>
+        <div class="kpi-sub" id="kpiTracked">有效阅读 0 篇</div>
       </article>
       <article class="card kpi-card">
         <div class="kpi-label">总互动量</div>
@@ -46,49 +63,55 @@
       <article class="card kpi-card">
         <div class="kpi-label">平均完读率</div>
         <div class="kpi-value" id="kpiCompletion">0%</div>
-        <div class="kpi-sub">基于有完读率数据的文章</div>
+        <div class="kpi-sub" id="kpiCompletionSub">基于有完读率数据的文章</div>
       </article>
       <article class="card kpi-card">
-        <div class="kpi-label">累计涨粉</div>
+        <div class="kpi-label">粉丝总数</div>
         <div class="kpi-value" id="kpiFollowers">0</div>
-        <div class="kpi-sub" id="kpiRevenue">预估收益 ¥0.00</div>
+        <div class="kpi-sub" id="kpiFollowersSub">近 30 日净增 0</div>
+      </article>
+      <article class="card kpi-card">
+        <div class="kpi-label">流量主收入（30日）</div>
+        <div class="kpi-value" id="kpiRevenueValue">¥0.00</div>
+        <div class="kpi-sub" id="kpiRevenueSub">曝光 0 · eCPM ¥0.00</div>
       </article>
     </section>
 
-    <!-- Charts Row 1: Trend Line + Radar -->
+    <!-- Layer 2: Core Review — Quadrant Scatter + Revenue Trend -->
     <section class="charts-grid-2">
       <article class="card chart-card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">阅读与互动趋势</h2>
-            <p class="card-desc">按快照日期汇总（折线图）</p>
+            <h2 class="card-title">阅读 × 完读率分布</h2>
+            <p class="card-desc" id="quadrantDesc">横轴阅读量（对数刻度），纵轴完读率 · 点击圆点查看单篇详情</p>
           </div>
           <div class="legend">
-            <span class="legend-item"><i class="dot dot-primary"></i>阅读量</span>
-            <span class="legend-item"><i class="dot dot-accent"></i>互动量</span>
+            <span class="legend-item"><i class="dot dot-primary"></i>高阅读 · 高完读</span>
+            <span class="legend-item"><i class="dot dot-accent"></i>其他文章</span>
           </div>
         </div>
-        <div class="chart-box" id="lineChart"></div>
+        <div class="chart-box" id="quadrantChart"></div>
       </article>
 
       <article class="card chart-card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">内容能力雷达</h2>
-            <p class="card-desc">六维健康度评估（0–100）</p>
+            <h2 class="card-title">流量主收益与曝光（近 30 日）</h2>
+            <p class="card-desc" id="revenueMeta">按平台原生流量主接口拉取</p>
           </div>
+          <span class="badge badge-muted" id="revenueBadge">¥0.00</span>
         </div>
-        <div class="chart-box chart-box-radar" id="radarChart"></div>
+        <div class="chart-box" id="revenueChart"></div>
       </article>
     </section>
 
-    <!-- Charts Row 2: Bar Chart + Sync Logs -->
+    <!-- Layer 3: Top Articles + Compact Audience/Radar Card -->
     <section class="charts-grid-bar">
       <article class="card chart-card">
         <div class="card-head">
           <div>
             <h2 class="card-title">单篇阅读排行</h2>
-            <p class="card-desc">横向对比各篇历史稿件表现（柱状图）</p>
+            <p class="card-desc">当前时间范围内 Top 7 · 点击条目查看详情</p>
           </div>
         </div>
         <div class="chart-box" id="barChart"></div>
@@ -97,57 +120,51 @@
       <article class="card chart-card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">数据同步记录</h2>
-            <p class="card-desc">插件定时/手动拉取日志</p>
-          </div>
-          <button class="btn btn-xs btn-ghost" id="btnRefresh">刷新</button>
-        </div>
-        <div class="sync-log-list" id="syncLogs"></div>
-      </article>
-    </section>
-
-    <!-- Audience Persona & Revenue Row -->
-    <section class="persona-grid">
-      <article class="card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">读者画像 · 性别与年龄</h2>
+            <h2 class="card-title">读者画像 &amp; 维度概览</h2>
             <p class="card-desc" id="personaMeta">同步平台用户属性后自动展示</p>
           </div>
-          <span class="badge badge-wechat" id="followerBadge">粉丝 —</span>
-        </div>
-        <div class="persona-body">
-          <div class="persona-block">
-            <div class="sub-label">性别分布</div>
-            <div id="genderChart"></div>
-          </div>
-          <div class="persona-block">
-            <div class="sub-label">年龄分布</div>
-            <div id="ageChart"></div>
+          <div class="mini-tabs" id="insightTabs">
+            <button class="mini-tab active" data-tab="demo">性别/年龄</button>
+            <button class="mini-tab" data-tab="region">地域</button>
+            <button class="mini-tab" data-tab="radar">雷达</button>
           </div>
         </div>
-      </article>
-
-      <article class="card">
-        <div class="card-head">
-          <div>
-            <h2 class="card-title">地域分布 Top 省份 &amp; 平台收入</h2>
-            <p class="card-desc" id="revenueMeta">按平台原生变现/流量主接口拉取</p>
+        <div class="insight-panel" id="panelDemo">
+          <div class="persona-body">
+            <div class="persona-block">
+              <div class="sub-label-row">
+                <span class="sub-label">性别分布</span>
+                <span class="badge badge-wechat" id="followerBadge">粉丝 —</span>
+              </div>
+              <div id="genderChart"></div>
+            </div>
+            <div class="persona-block">
+              <div class="sub-label">年龄分布</div>
+              <div id="ageChart"></div>
+            </div>
           </div>
-          <span class="badge badge-muted" id="revenueBadge">¥0.00</span>
         </div>
-        <div id="provinceChart"></div>
+        <div class="insight-panel hidden" id="panelRegion">
+          <div id="provinceChart"></div>
+        </div>
+        <div class="insight-panel hidden" id="panelRadar">
+          <div class="chart-box chart-box-radar" id="radarChart"></div>
+        </div>
       </article>
     </section>
 
-    <!-- Article Metrics Table -->
+    <!-- Layer 4: Article Metrics Table -->
     <section class="card table-card">
       <div class="card-head">
         <div>
           <h2 class="card-title">文章数据明细</h2>
-          <p class="card-desc">自动关联本地 <code>articles/</code> 稿件，支持多平台指标汇总</p>
+          <p class="card-desc" id="tableSummary">点击表头排序 · 点击任意行查看单篇详情</p>
         </div>
         <div class="table-tools">
+          <label class="toggle-chip" title="隐藏阅读量为 0 的未发布草稿或重发前旧记录">
+            <input type="checkbox" id="toggleHideZero" checked />
+            <span>隐藏 0 阅读</span>
+          </label>
           <input type="search" id="searchInput" class="input" placeholder="搜索文章标题..." />
         </div>
       </div>
@@ -156,13 +173,14 @@
           <thead>
             <tr>
               <th>文章标题</th>
-              <th>平台状态</th>
-              <th class="num">阅读量</th>
-              <th class="num">点赞</th>
-              <th class="num">转发</th>
-              <th class="num">收藏</th>
-              <th class="num">完读率</th>
-              <th class="num">互动率</th>
+              <th>平台</th>
+              <th class="sortable" data-sort="publishedAt">发布日期 <span class="sort-icon"></span></th>
+              <th class="num sortable" data-sort="views">阅读量 <span class="sort-icon"></span></th>
+              <th class="num sortable" data-sort="likes">点赞 <span class="sort-icon"></span></th>
+              <th class="num sortable" data-sort="shares">转发 <span class="sort-icon"></span></th>
+              <th class="num sortable" data-sort="favorites">收藏 <span class="sort-icon"></span></th>
+              <th class="num sortable" data-sort="completionRate">完读率 <span class="sort-icon"></span></th>
+              <th class="num sortable" data-sort="interactionRate">互动率 <span class="sort-icon"></span></th>
               <th>最近同步</th>
             </tr>
           </thead>
@@ -171,6 +189,31 @@
       </div>
     </section>
   </main>
+
+  <!-- Single Article Detail Drawer -->
+  <div class="drawer-backdrop hidden" id="articleDrawerBackdrop">
+    <aside class="drawer" id="articleDrawer" aria-label="单篇数据详情">
+      <div class="drawer-head">
+        <div>
+          <div class="drawer-badges" id="drawerBadges"></div>
+          <h3 class="drawer-title" id="drawerTitle">—</h3>
+          <div class="drawer-meta" id="drawerMeta">—</div>
+        </div>
+        <button class="btn btn-icon" id="btnCloseDrawer" title="关闭">✕</button>
+      </div>
+      <div class="drawer-body">
+        <div class="drawer-metrics-grid" id="drawerMetrics"></div>
+        <div class="drawer-section">
+          <div class="sub-label">与当前筛选范围均值对比</div>
+          <div class="compare-list" id="drawerCompare"></div>
+        </div>
+      </div>
+      <div class="drawer-foot">
+        <a class="btn btn-primary hidden" id="drawerLink" href="#" target="_blank" rel="noreferrer">打开原文 ↗</a>
+        <button class="btn btn-ghost" id="btnDrawerDone">关闭</button>
+      </div>
+    </aside>
+  </div>
 
   <!-- Manual / Quick Ingest Modal -->
   <div class="modal-backdrop hidden" id="manualModal">
