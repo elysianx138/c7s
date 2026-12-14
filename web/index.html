@@ -14,12 +14,6 @@
         <span class="brand-name">c7s</span>
         <span class="brand-tag">v0.3</span>
       </div>
-      <nav class="platform-tabs" id="platformTabs" aria-label="平台筛选">
-        <button class="tab active" data-platform="all">全部平台</button>
-        <button class="tab" data-platform="wechat">微信公众号</button>
-        <button class="tab" data-platform="toutiao">今日头条</button>
-        <button class="tab" data-platform="sohu">搜狐号</button>
-      </nav>
       <nav class="platform-tabs range-tabs" id="rangeTabs" aria-label="时间范围">
         <button class="tab active" data-range="all">全部</button>
         <button class="tab" data-range="30d">近 30 天</button>
@@ -51,27 +45,42 @@
     <!-- Layer 1: 30s Overview KPIs -->
     <section class="kpi-grid" id="kpiGrid">
       <article class="card kpi-card">
-        <div class="kpi-label">总阅读量</div>
+        <div class="kpi-head">
+          <span class="kpi-label">总阅读量</span>
+          <span class="kpi-scope" id="kpiScopeViews">全部</span>
+        </div>
         <div class="kpi-value" id="kpiViews">0</div>
         <div class="kpi-sub" id="kpiTracked">有效阅读 0 篇</div>
       </article>
       <article class="card kpi-card">
-        <div class="kpi-label">总互动量</div>
+        <div class="kpi-head">
+          <span class="kpi-label">总互动量</span>
+          <span class="kpi-scope" id="kpiScopeInter">全部</span>
+        </div>
         <div class="kpi-value" id="kpiInteractions">0</div>
         <div class="kpi-sub" id="kpiShares">其中转发 0 次</div>
       </article>
       <article class="card kpi-card">
-        <div class="kpi-label">平均完读率</div>
+        <div class="kpi-head">
+          <span class="kpi-label">平均完读率</span>
+          <span class="kpi-scope" id="kpiScopeComp">全部</span>
+        </div>
         <div class="kpi-value" id="kpiCompletion">0%</div>
         <div class="kpi-sub" id="kpiCompletionSub">基于有完读率数据的文章</div>
       </article>
       <article class="card kpi-card">
-        <div class="kpi-label">粉丝总数</div>
+        <div class="kpi-head">
+          <span class="kpi-label">粉丝总数</span>
+          <span class="kpi-scope kpi-scope-fixed">账号大盘</span>
+        </div>
         <div class="kpi-value" id="kpiFollowers">0</div>
         <div class="kpi-sub" id="kpiFollowersSub">近 30 日净增 0</div>
       </article>
       <article class="card kpi-card">
-        <div class="kpi-label">流量主收入（30日）</div>
+        <div class="kpi-head">
+          <span class="kpi-label">流量主收入</span>
+          <span class="kpi-scope kpi-scope-fixed">近 30 日</span>
+        </div>
         <div class="kpi-value" id="kpiRevenueValue">¥0.00</div>
         <div class="kpi-sub" id="kpiRevenueSub">曝光 0 · eCPM ¥0.00</div>
       </article>
@@ -178,7 +187,6 @@
               <th class="num sortable" data-sort="views">阅读量 <span class="sort-icon"></span></th>
               <th class="num sortable" data-sort="likes">点赞 <span class="sort-icon"></span></th>
               <th class="num sortable" data-sort="shares">转发 <span class="sort-icon"></span></th>
-              <th class="num sortable" data-sort="favorites">收藏 <span class="sort-icon"></span></th>
               <th class="num sortable" data-sort="completionRate">完读率 <span class="sort-icon"></span></th>
               <th class="num sortable" data-sort="interactionRate">互动率 <span class="sort-icon"></span></th>
               <th>最近同步</th>
@@ -227,8 +235,6 @@
           <label>平台
             <select name="platform" class="input">
               <option value="wechat">微信公众号</option>
-              <option value="toutiao">今日头条</option>
-              <option value="sohu">搜狐号</option>
             </select>
           </label>
           <label>关联本地文章
@@ -241,12 +247,11 @@
           <label>转发 <input type="number" name="shares" class="input" min="0" value="0" /></label>
         </div>
         <div class="form-row">
-          <label>收藏 <input type="number" name="favorites" class="input" min="0" value="0" /></label>
           <label>留言/评论 <input type="number" name="comments" class="input" min="0" value="0" /></label>
           <label>涨粉 <input type="number" name="followers" class="input" min="0" value="0" /></label>
+          <label>完读率 (0~100%) <input type="number" name="completionPct" class="input" min="0" max="100" step="0.1" value="0" /></label>
         </div>
         <div class="form-row">
-          <label>完读率 (0~100%) <input type="number" name="completionPct" class="input" min="0" max="100" step="0.1" value="0" /></label>
           <label>收益 (元) <input type="number" name="revenue" class="input" min="0" step="0.01" value="0" /></label>
         </div>
         <div class="modal-foot">

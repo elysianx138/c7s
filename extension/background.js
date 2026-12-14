@@ -106,7 +106,6 @@ function parsePublishListJson(data) {
         views: pickNum(msg.read_num, msg.read_pv, stat.read_num, stat.read_count, msg.int_page_read_count),
         likes: pickNum(msg.old_like_num, msg.like_num, msg.like_cnt, stat.old_like_num, stat.like_num),
         shares: pickNum(msg.share_num, msg.share_pv, stat.share_num, stat.share_count),
-        favorites: pickNum(msg.fav_num, msg.collect_num, stat.fav_num, stat.add_to_fav_count),
         comments: pickNum(msg.comment_num, msg.comment_cnt, stat.comment_num),
       })
     }
@@ -205,7 +204,6 @@ function parseArticleTotalLines(json) {
         followers: pickNum(map.read_subscribe_user),
         views: pickNum(map.read_user),
         shares: pickNum(map.share_user),
-        favorites: pickNum(map.collection_uv, map.add_to_fav_user, map.add_to_fav_count),
       })
     }
   }
@@ -555,7 +553,6 @@ async function fetchWechatFromApi(token) {
         views: 0,
         likes: 0,
         shares: 0,
-        favorites: 0,
         comments: 0,
         followers: 0,
         completionRate: 0,
@@ -563,7 +560,6 @@ async function fetchWechatFromApi(token) {
       target.views = pickNum(msg.read_num, msg.read_count, target.views)
       target.likes = pickNum(msg.old_like_num, msg.like_num, msg.praise_num, target.likes)
       target.shares = pickNum(msg.share_num, msg.forward_num, target.shares)
-      target.favorites = pickNum(msg.fav_num, msg.collect_num, msg.add_to_fav_num, target.favorites)
       target.comments = pickNum(msg.comment_num, target.comments)
       target.followers = pickNum(msg.follow_num, msg.new_follow_num, target.followers)
       target.completionRate = Number(msg.read_finish_rate ?? msg.finish_read_rate ?? target.completionRate ?? 0)
@@ -589,14 +585,12 @@ async function fetchWechatFromApi(token) {
       views: 0,
       likes: 0,
       shares: 0,
-      favorites: 0,
       comments: 0,
       followers: 0,
       completionRate: 0,
     }
     target.views = pickNum(row.int_page_read_count, row.int_page_read_user, row.read_num, row.read_pv, target.views)
     target.shares = pickNum(row.share_count, row.share_user, row.share_pv, target.shares)
-    target.favorites = pickNum(row.add_to_fav_count, row.add_to_fav_user, row.fav_num, target.favorites)
     target.likes = pickNum(row.like_num, row.old_like_num, row.like_cnt, target.likes)
     target.comments = pickNum(row.comment_count, row.comment_num, target.comments)
     target.followers = pickNum(row.follow_user, row.new_follow_user, target.followers)
@@ -616,7 +610,6 @@ async function fetchWechatFromApi(token) {
     if (existing) {
       if (row.completionRate > 0) existing.completionRate = row.completionRate
       existing.followers = pickNum(row.followers, existing.followers)
-      existing.favorites = pickNum(row.favorites, existing.favorites)
       existing.views = pickNum(existing.views, row.views)
       existing.shares = pickNum(existing.shares, row.shares)
     }

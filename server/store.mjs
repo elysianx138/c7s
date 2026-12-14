@@ -1,12 +1,10 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
-export const PLATFORMS = ['wechat', 'toutiao', 'sohu']
+export const PLATFORMS = ['wechat']
 
 export const PLATFORM_LABELS = {
   wechat: '微信公众号',
-  toutiao: '今日头条',
-  sohu: '搜狐号',
 }
 
 function normalizeTitle(text = '') {
@@ -227,7 +225,6 @@ export class AnalyticsStore {
         likes: toNumber(raw.likes ?? raw.metrics?.likes),
         comments: toNumber(raw.comments ?? raw.metrics?.comments),
         shares: toNumber(raw.shares ?? raw.metrics?.shares),
-        favorites: toNumber(raw.favorites ?? raw.metrics?.favorites),
         followers: toNumber(raw.followers ?? raw.metrics?.followers),
         completionRate: toNumber(raw.completionRate ?? raw.metrics?.completionRate),
         revenue: toNumber(raw.revenue ?? raw.metrics?.revenue),
@@ -287,7 +284,7 @@ export class AnalyticsStore {
     const dayMs = 86400_000
     const samples = localArticles.slice(0, 6)
 
-    // Create 7 days of historical snapshots for WeChat (primary) + light Toutiao/Sohu comparison
+    // Create 7 days of historical snapshots for WeChat
     for (let d = 6; d >= 0; d--) {
       const ts = new Date(now - d * dayMs).toISOString()
       const growth = (7 - d) / 7
@@ -296,7 +293,6 @@ export class AnalyticsStore {
         const views = Math.round(base * (0.28 + 0.72 * growth))
         const shares = Math.round(views * (0.025 + (idx % 3) * 0.012))
         const likes = Math.round(views * (0.042 + (idx % 2) * 0.015))
-        const favorites = Math.round(views * 0.031)
         const comments = Math.round(views * 0.008)
         const followers = Math.round(views * 0.014)
         const completionRate = Number((0.46 + (idx % 4) * 0.07).toFixed(3))
@@ -311,7 +307,6 @@ export class AnalyticsStore {
           likes,
           comments,
           shares,
-          favorites,
           followers,
           completionRate,
           revenue: Number((views * 0.0045).toFixed(2)),
@@ -367,7 +362,7 @@ export class AnalyticsStore {
         imageCount: art.imageCount,
         updatedAt: art.updatedAt,
         platforms: {},
-        totals: { views: 0, likes: 0, comments: 0, shares: 0, favorites: 0, followers: 0, revenue: 0, completionRate: 0 },
+        totals: { views: 0, likes: 0, comments: 0, shares: 0, followers: 0, revenue: 0, completionRate: 0 },
       })
     }
 
@@ -381,7 +376,7 @@ export class AnalyticsStore {
           imageCount: 0,
           updatedAt: snap.capturedAt,
           platforms: {},
-          totals: { views: 0, likes: 0, comments: 0, shares: 0, favorites: 0, followers: 0, revenue: 0, completionRate: 0 },
+          totals: { views: 0, likes: 0, comments: 0, shares: 0, followers: 0, revenue: 0, completionRate: 0 },
         })
       }
       const row = articleMap.get(snap.articleSlug)
@@ -406,7 +401,6 @@ export class AnalyticsStore {
         row.totals.likes += p.metrics.likes
         row.totals.comments += p.metrics.comments
         row.totals.shares += p.metrics.shares
-        row.totals.favorites += p.metrics.favorites
         row.totals.followers += p.metrics.followers
         row.totals.revenue = Number((row.totals.revenue + p.metrics.revenue).toFixed(2))
         if (p.metrics.completionRate > 0) {
@@ -415,7 +409,7 @@ export class AnalyticsStore {
         }
       }
       row.totals.completionRate = compCount > 0 ? Number((compSum / compCount).toFixed(3)) : 0
-      row.interactions = row.totals.likes + row.totals.comments + row.totals.shares + row.totals.favorites
+      row.interactions = row.totals.likes + row.totals.comments + row.totals.shares
       row.interactionRate = row.totals.views > 0 ? Number((row.interactions / row.totals.views).toFixed(4)) : 0
       articles.push(row)
     }
@@ -472,7 +466,7 @@ export class AnalyticsStore {
         for (const s of snapMap.values()) {
           views += s.metrics.views
           shares += s.metrics.shares
-          interactions += s.metrics.likes + s.metrics.comments + s.metrics.shares + s.metrics.favorites
+          interactions += s.metrics.likes + s.metrics.comments + s.metrics.shares
         }
         return { date, views, interactions, shares }
       })
@@ -489,9 +483,6 @@ export class AnalyticsStore {
     const avgFollowRate = tracked.length
       ? tracked.reduce((acc, a) => acc + (a.totals.views ? a.totals.followers / a.totals.views : 0), 0) / tracked.length
       : 0
-    const avgFavRate = tracked.length
-      ? tracked.reduce((acc, a) => acc + (a.totals.views ? a.totals.favorites / a.totals.views : 0), 0) / tracked.length
-      : 0
 
     const clamp100 = v => Math.max(0, Math.min(100, Math.round(v)))
     const radar = [
@@ -499,7 +490,6 @@ export class AnalyticsStore {
       { key: 'completion', label: '完读留存', value: clamp100((kpi.avgCompletionRate / 0.75) * 100), raw: `${(kpi.avgCompletionRate * 100).toFixed(1)}%` },
       { key: 'interaction', label: '互动热度', value: clamp100((avgInteractionRate / 0.12) * 100), raw: `${(avgInteractionRate * 100).toFixed(1)}%` },
       { key: 'share', label: '转发传播', value: clamp100((avgShareRate / 0.05) * 100), raw: `${(avgShareRate * 100).toFixed(1)}%` },
-      { key: 'favorite', label: '收藏价值', value: clamp100((avgFavRate / 0.05) * 100), raw: `${(avgFavRate * 100).toFixed(1)}%` },
       { key: 'growth', label: '涨粉转化', value: clamp100((avgFollowRate / 0.025) * 100), raw: `${(avgFollowRate * 100).toFixed(2)}%` },
     ]
 

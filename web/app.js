@@ -1,19 +1,24 @@
 const state = {
-  platform: 'all',
+  platform: 'wechat',
   range: 'all', // 'all' | '30d' | '7d'
   query: '',
   hideZero: localStorage.getItem('c7s-hide-zero') !== 'false',
   sortBy: 'views',
   sortDir: 'desc',
-  insightTab: 'demo', // 'demo' | 'region' | 'radar'
+  insightTab: localStorage.getItem('c7s-insight-tab') || 'demo', // 'demo' | 'region' | 'radar'
   data: null,
+  lastSignature: '',
   scopedArticles: [],
+}
+
+const RANGE_LABELS = {
+  all: '全部文章',
+  '30d': '近 30 天发文',
+  '7d': '近 7 天发文',
 }
 
 const PLATFORM_NAMES = {
   wechat: '公众号',
-  toutiao: '头条',
-  sohu: '搜狐',
 }
 
 const $ = sel => document.querySelector(sel)
@@ -449,7 +454,7 @@ function renderTable(articles) {
   }
 
   if (rows.length === 0) {
-    tbody.innerHTML = '<tr><td colspan="10" class="empty-state">没有匹配的文章（可切换时间范围或取消勾选「隐藏 0 阅读」）</td></tr>'
+    tbody.innerHTML = '<tr><td colspan="9" class="empty-state">没有匹配的文章（可切换时间范围或取消勾选「隐藏 0 阅读」）</td></tr>'
     return
   }
 
@@ -477,7 +482,6 @@ function renderTable(articles) {
         <td class="num"><strong>${fmtNum(a.totals.views)}</strong></td>
         <td class="num">${fmtNum(a.totals.likes)}</td>
         <td class="num">${fmtNum(a.totals.shares)}</td>
-        <td class="num">${fmtNum(a.totals.favorites)}</td>
         <td class="num">${a.totals.completionRate ? fmtPct(a.totals.completionRate) : '—'}</td>
         <td class="num">${a.totals.views ? fmtPct(a.interactionRate) : '—'}</td>
         <td style="color:var(--text-muted);white-space:nowrap">${lastSync}</td>
@@ -667,6 +671,11 @@ function renderScopedView() {
     ? withComp.reduce((s, a) => s + a.totals.completionRate, 0) / withComp.length
     : 0
 
+  const rangeLabel = RANGE_LABELS[state.range] || '全部文章'
+  $('#kpiScopeViews').textContent = rangeLabel
+  $('#kpiScopeInter').textContent = rangeLabel
+  $('#kpiScopeComp').textContent = rangeLabel
+
   $('#kpiViews').textContent = fmtNum(totalViews)
   $('#kpiTracked').textContent = `有效阅读 ${withViews.length} 篇 · 共 ${scoped.length} 篇`
   $('#kpiInteractions').textContent = fmtNum(totalInteractions)
@@ -678,10 +687,11 @@ function renderScopedView() {
 
   const totalFans = Number(data.audience?.totalFollowers || 0)
   const net30d = Number(data.audience?.netGain30d || 0)
+  const followScopeText = state.range === 'all' ? '累计读后涨粉' : `${rangeLabel}读后涨粉`
   $('#kpiFollowers').textContent = fmtNum(totalFans > 0 ? totalFans : scopedFollowers)
   $('#kpiFollowersSub').textContent = totalFans > 0
-    ? `近 30 日净增 ${net30d >= 0 ? '+' : ''}${net30d}${scopedFollowers > 0 ? ` · 读后涨粉 ${scopedFollowers}` : ''}`
-    : `文章读后累计涨粉 ${scopedFollowers}`
+    ? `近 30 日净增 ${net30d >= 0 ? '+' : ''}${net30d}（含取关）· ${followScopeText} ${scopedFollowers}`
+    : `${followScopeText} ${scopedFollowers}`
 
   const rev = data.revenue
   const revTotal = rev ? Number(rev.total30d || 0) : Number(data.kpi.totalRevenue || 0)
@@ -711,21 +721,16 @@ function renderAll(data) {
   sel.innerHTML = localOnly.map(a => `<option value="${escapeHtml(a.slug)}">${escapeHtml(a.title)}</option>`).join('')
 }
 
-async function fetchDashboard() {
+async function fetchDashboard({ force = false } = {}) {
   const res = await fetch(`/api/dashboard?platform=${encodeURIComponent(state.platform)}`)
   const data = await res.json()
+  const sig = `${data.updatedAt || ''}|${data.kpi?.totalViews || 0}|${data.kpi?.articleCount || 0}|${data.syncLogs?.[0]?.id || ''}`
+  if (!force && sig === state.lastSignature) return
+  state.lastSignature = sig
   renderAll(data)
 }
 
 // Events
-$('#platformTabs').addEventListener('click', (e) => {
-  const btn = e.target.closest('.tab')
-  if (!btn) return
-  state.platform = btn.dataset.platform
-  $('#platformTabs').querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el === btn))
-  fetchDashboard()
-})
-
 $('#rangeTabs').addEventListener('click', (e) => {
   const btn = e.target.closest('.tab')
   if (!btn) return
@@ -734,14 +739,19 @@ $('#rangeTabs').addEventListener('click', (e) => {
   renderScopedView()
 })
 
-$('#insightTabs').addEventListener('click', (e) => {
-  const btn = e.target.closest('.mini-tab')
-  if (!btn) return
-  state.insightTab = btn.dataset.tab
-  $('#insightTabs').querySelectorAll('.mini-tab').forEach(el => el.classList.toggle('active', el === btn))
+function applyInsightTab(tab) {
+  state.insightTab = ['demo', 'region', 'radar'].includes(tab) ? tab : 'demo'
+  localStorage.setItem('c7s-insight-tab', state.insightTab)
+  $('#insightTabs').querySelectorAll('.mini-tab').forEach(el => el.classList.toggle('active', el.dataset.tab === state.insightTab))
   $('#panelDemo').classList.toggle('hidden', state.insightTab !== 'demo')
   $('#panelRegion').classList.toggle('hidden', state.insightTab !== 'region')
   $('#panelRadar').classList.toggle('hidden', state.insightTab !== 'radar')
+}
+
+$('#insightTabs').addEventListener('click', (e) => {
+  const btn = e.target.closest('.mini-tab')
+  if (!btn) return
+  applyInsightTab(btn.dataset.tab)
 })
 
 // Sync logs popover
@@ -796,12 +806,12 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') closeArticleDrawer()
 })
 
-$('#btnRefresh').addEventListener('click', fetchDashboard)
+$('#btnRefresh').addEventListener('click', () => fetchDashboard({ force: true }))
 
 $('#btnDemo').addEventListener('click', async () => {
   const endpoint = state.data?.hasDemoData ? '/api/demo/clear' : '/api/demo/seed'
   await fetch(endpoint, { method: 'POST' })
-  await fetchDashboard()
+  await fetchDashboard({ force: true })
 })
 
 $('#btnTheme').addEventListener('click', () => {
@@ -831,7 +841,6 @@ $('#manualForm').addEventListener('submit', async (e) => {
       views: Number(fd.get('views') || 0),
       likes: Number(fd.get('likes') || 0),
       shares: Number(fd.get('shares') || 0),
-      favorites: Number(fd.get('favorites') || 0),
       comments: Number(fd.get('comments') || 0),
       followers: Number(fd.get('followers') || 0),
       completionRate: Number(fd.get('completionPct') || 0) / 100,
@@ -847,9 +856,15 @@ $('#manualForm').addEventListener('submit', async (e) => {
   await fetchDashboard()
 })
 
-// Init theme & load
+// Init theme, persisted tab & smart refresh
 if (localStorage.getItem('doocs-analytics-theme') === 'dark') {
   document.documentElement.dataset.theme = 'dark'
 }
-fetchDashboard()
-setInterval(fetchDashboard, 15000)
+applyInsightTab(state.insightTab)
+fetchDashboard({ force: true })
+setInterval(() => fetchDashboard({ force: false }), 15000)
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible') {
+    fetchDashboard({ force: false })
+  }
+})

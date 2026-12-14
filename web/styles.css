@@ -168,10 +168,32 @@ body {
   gap: 14px;
 }
 
+.kpi-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  margin-bottom: 6px;
+}
+
 .kpi-label {
   font-size: 12px;
   color: var(--text-muted);
-  margin-bottom: 6px;
+}
+
+.kpi-scope {
+  font-size: 10px;
+  font-weight: 500;
+  color: var(--primary);
+  background: var(--primary-soft);
+  padding: 1px 6px;
+  border-radius: 999px;
+  white-space: nowrap;
+}
+
+.kpi-scope-fixed {
+  color: var(--text-muted);
+  background: var(--surface-subtle);
 }
 
 .kpi-value {
@@ -364,8 +386,6 @@ body {
 }
 
 .badge-wechat { background: var(--primary-soft); color: var(--primary); }
-.badge-toutiao { background: rgba(239, 68, 68, 0.12); color: #ef4444; }
-.badge-sohu { background: rgba(245, 158, 11, 0.14); color: #d97706; }
 .badge-muted { background: var(--surface-subtle); color: var(--text-muted); }
 
 .table-wrap { overflow-x: auto; }
