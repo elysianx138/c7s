@@ -2,6 +2,10 @@ import { ingestLocalPayload } from './local-store.js'
 
 export const X_WEB_BEARER = 'AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA'
 
+export const DEFAULT_X_SYNC_DAYS = 90
+export const DEFAULT_X_MAX_PAGES = 5
+export const DEFAULT_X_MAX_ITEMS = 200
+
 export const DEFAULT_QUERY_IDS = {
   UserByScreenName: 'AMIBMjtxEEATh4z8V9GtRg',
   UserOriginalsTimeline: 'Rf7jALCjMzGchW8lPvEIEw',
@@ -28,13 +32,13 @@ export const CONTENT_REQUESTED_METRICS = [
   'VideoViews',
 ]
 
-export function buildContentQueryVariables(now = new Date(), days = 90) {
+export function buildContentQueryVariables(now = new Date(), days = DEFAULT_X_SYNC_DAYS, maxResults = DEFAULT_X_MAX_ITEMS) {
   const end = new Date(now)
   const start = new Date(end.getTime() - Math.max(1, days - 1) * 86400_000)
   return {
     from_time: `${start.toISOString().slice(0, 10)}T00:00:00.000Z`,
     to_time: `${end.toISOString().slice(0, 10)}T23:59:59.999Z`,
-    max_results: 1000,
+    max_results: maxResults,
     query_page_size: 100,
     requested_metrics: CONTENT_REQUESTED_METRICS,
   }
@@ -330,6 +334,23 @@ function readOrganicMetricsMap(rawMetrics) {
   return out
 }
 
+function classifyAnalyticsPostType(node, details, fullText) {
+  if (
+    details?.in_reply_to_status_id_str
+    || details?.in_reply_to_user_id_str
+    || details?.in_reply_to_screen_name
+    || node?.in_reply_to_status_id_str
+    || node?.in_reply_to_screen_name
+    || /^@[A-Za-z0-9_]{1,15}(?:\s|$)/.test(String(fullText || '').trim())
+  ) {
+    return 'reply'
+  }
+  if (details?.is_quote_status || details?.quoted_status_id_str) {
+    return 'quote'
+  }
+  return 'original'
+}
+
 /**
  * Parse `contentPageQuery` responses into a Map<tweetId, normalizedAnalyticsRecord>.
  */
@@ -359,6 +380,7 @@ export function parseContentAnalyticsPage(json) {
           platformArticleId: id,
           fullText,
           title: fullText ? summarizeTitle(fullText) : '',
+          postType: classifyAnalyticsPostType(node, details, fullText),
           publishedAt: formatDateYmd(details.created_at_ms || details.created_at),
           hasMedia: Array.isArray(details.media_entities2) && details.media_entities2.length > 0,
           hasLink: Array.isArray(details.url_entities) && details.url_entities.length > 0,
@@ -388,7 +410,12 @@ export function parseContentAnalyticsPage(json) {
 /**
  * Merge Layer A timeline tweets with Layer B author-only content analytics metrics.
  */
-export function mergeTimelineAndAnalytics(timelineItems = [], analyticsMap = new Map(), ownerHandle = '') {
+export function mergeTimelineAndAnalytics(
+  timelineItems = [],
+  analyticsMap = new Map(),
+  ownerHandle = '',
+  { maxItems = DEFAULT_X_MAX_ITEMS } = {},
+) {
   const merged = new Map()
   const handleClean = String(ownerHandle || '').replace(/^@/, '')
 
@@ -423,7 +450,7 @@ export function mergeTimelineAndAnalytics(timelineItems = [], analyticsMap = new
         fullText: extra.fullText,
         publishedAt: extra.publishedAt || '',
         url: handleClean ? `https://x.com/${handleClean}/status/${id}` : `https://x.com/i/web/status/${id}`,
-        postType: 'original',
+        postType: extra.postType || 'original',
         authorHandle: handleClean ? `@${handleClean}` : '',
         hasMedia: extra.hasMedia,
         hasLink: extra.hasLink,
@@ -445,7 +472,14 @@ export function mergeTimelineAndAnalytics(timelineItems = [], analyticsMap = new
     }
   }
 
-  return [...merged.values()]
+  const all = [...merged.values()]
+  if (maxItems > 0 && all.length > maxItems) {
+    const byDateDesc = (a, b) => String(b.publishedAt || '').localeCompare(String(a.publishedAt || ''))
+    const nonReplies = all.filter(i => i.postType !== 'reply').sort(byDateDesc)
+    const replies = all.filter(i => i.postType === 'reply').sort(byDateDesc)
+    return [...nonReplies, ...replies].slice(0, maxItems)
+  }
+  return all
 }
 
 // --- Chrome Runtime Sync ---
@@ -533,7 +567,15 @@ async function fetchGraphqlWithRefresh(opName, variables, features, ct0, queryId
   return res
 }
 
-export async function syncX(source = 'extension', { maxPages = 10, hubUrl = 'http://127.0.0.1:8810' } = {}) {
+export async function syncX(
+  source = 'extension',
+  {
+    maxPages = DEFAULT_X_MAX_PAGES,
+    maxDays = DEFAULT_X_SYNC_DAYS,
+    maxItems = DEFAULT_X_MAX_ITEMS,
+    hubUrl = 'http://127.0.0.1:8810',
+  } = {},
+) {
   if (!(await hasXPermission())) {
     return { ok: false, needsPermission: true, message: '请先授权 c7s 访问 x.com 本地登录态后再同步' }
   }
@@ -547,6 +589,9 @@ export async function syncX(source = 'extension', { maxPages = 10, hubUrl = 'htt
 
   const queryIds = await loadQueryIds()
   const timelineMap = new Map()
+  const cutoffYmd = maxDays > 0
+    ? new Date(Date.now() - Math.max(1, maxDays - 1) * 86400_000).toISOString().slice(0, 10)
+    : ''
   let authorProfile = null
   let cursor = ''
   let expired = false
@@ -583,7 +628,10 @@ export async function syncX(source = 'extension', { maxPages = 10, hubUrl = 'htt
       }
     }
 
-    if (!parsed.nextCursor || parsed.nextCursor === cursor || added === 0) break
+    const allOlderThanCutoff = cutoffYmd
+      && parsed.items.length > 0
+      && parsed.items.every(item => item.publishedAt && item.publishedAt < cutoffYmd)
+    if (!parsed.nextCursor || parsed.nextCursor === cursor || added === 0 || allOlderThanCutoff) break
     cursor = parsed.nextCursor
     await pause(350)
   }
@@ -617,7 +665,7 @@ export async function syncX(source = 'extension', { maxPages = 10, hubUrl = 'htt
     try {
       const analyticsRes = await fetchGraphqlWithRefresh(
         'contentPageQuery',
-        buildContentQueryVariables(),
+        buildContentQueryVariables(new Date(), maxDays, maxItems),
         null,
         ct0,
         queryIds,
@@ -651,7 +699,12 @@ export async function syncX(source = 'extension', { maxPages = 10, hubUrl = 'htt
     }
   }
 
-  const items = mergeTimelineAndAnalytics([...timelineMap.values()], analyticsMap, authorProfile?.screenName || '')
+  const items = mergeTimelineAndAnalytics(
+    [...timelineMap.values()],
+    analyticsMap,
+    authorProfile?.screenName || '',
+    { maxItems },
+  )
   if (items.length === 0) {
     const status = { ok: false, at: new Date().toISOString(), source, message: '未获取到 X 帖子数据，请确认账号已登录且有公开原创帖' }
     await chrome.storage.local.set({ lastSyncX: status })

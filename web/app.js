@@ -3,11 +3,13 @@ const state = {
     ? localStorage.getItem('c7s-platform')
     : 'wechat',
   range: 'all', // 'all' | '30d' | '7d'
-  postType: 'all', // 'all' | 'original' | 'thread' | 'quote' | 'reply'
+  postType: 'non_reply', // 'non_reply' | 'all' | 'original' | 'thread' | 'quote' | 'reply'
   query: '',
   hideZero: localStorage.getItem('c7s-hide-zero') !== 'false',
   sortBy: 'views',
   sortDir: 'desc',
+  page: 1,
+  pageSize: 20,
   insightTab: localStorage.getItem('c7s-insight-tab') || 'demo', // 'demo' | 'region' | 'radar'
   trendTab: localStorage.getItem('c7s-trend-tab') || 'auto', // 'auto' | 'revenue' | 'views'
   rankTab: 'top', // 'top' | 'movers'
@@ -41,6 +43,14 @@ const POST_TYPE_LABELS = {
   thread: 'Thread',
   quote: '引用',
   reply: '回复',
+}
+
+function effectiveXPostType(a) {
+  const pt = a?.postType || 'original'
+  if (pt === 'original' && /^@[A-Za-z0-9_]{1,15}(?:\s|$)/.test(String(a?.fullText || a?.title || '').trim())) {
+    return 'reply'
+  }
+  return pt
 }
 
 function safeHref(url) {
@@ -988,20 +998,16 @@ function buildInlineDrawerHtml(article) {
   `
 }
 
-function renderTable(articles) {
-  const isX = state.platform === 'x'
-  const tbody = $('#articleTableBody')
-  const summaryEl = $('#tableSummary')
+function getSortedTableRows(articles) {
   const q = state.query.trim().toLowerCase()
-  const allList = articles || []
-  const filtered = allList.filter((a) => {
+  const filtered = (articles || []).filter((a) => {
     if (state.hideZero && Number(a.totals?.views || 0) <= 0) return false
     if (q && !a.title.toLowerCase().includes(q) && !String(a.fullText || '').toLowerCase().includes(q)) return false
     return true
   })
 
   const dir = state.sortDir === 'desc' ? -1 : 1
-  const rows = [...filtered].sort((a, b) => {
+  return [...filtered].sort((a, b) => {
     const va = getSortValue(a, state.sortBy)
     const vb = getSortValue(b, state.sortBy)
     if (typeof va === 'string' || typeof vb === 'string') {
@@ -1013,19 +1019,47 @@ function renderTable(articles) {
     }
     return b.totals.views - a.totals.views
   })
+}
+
+function renderTable(articles) {
+  const isX = state.platform === 'x'
+  const tbody = $('#articleTableBody')
+  const summaryEl = $('#tableSummary')
+  const pagerEl = $('#tablePagination')
+  const allList = articles || []
+  const rows = getSortedTableRows(allList)
+
+  const totalRows = rows.length
+  const totalPages = Math.max(1, Math.ceil(totalRows / state.pageSize))
+  if (state.page > totalPages) state.page = totalPages
+  if (state.page < 1) state.page = 1
+  const startIdx = (state.page - 1) * state.pageSize
+  const pageRows = rows.slice(startIdx, startIdx + state.pageSize)
 
   updateSortHeaders()
   if (summaryEl) {
     const hiddenZeroCount = allList.filter(a => Number(a.totals?.views || 0) <= 0).length
-    summaryEl.textContent = `当前显示 ${rows.length} / ${allList.length} ${isX ? '条' : '篇'}${state.hideZero && hiddenZeroCount > 0 ? `（已隐藏 ${hiddenZeroCount} 条 0 ${isX ? '曝光' : '阅读'}记录）` : ''} · 点击表头排序 · 点击行原地展开详情`
+    summaryEl.textContent = `共 ${rows.length} / ${allList.length} ${isX ? '条' : '篇'}${state.hideZero && hiddenZeroCount > 0 ? `（已隐藏 ${hiddenZeroCount} 条 0 ${isX ? '曝光' : '阅读'}记录）` : ''} · 点击表头排序 · 点击行原地展开详情`
   }
 
-  if (rows.length === 0) {
+  if (pagerEl) {
+    pagerEl.classList.toggle('hidden', totalRows === 0)
+    if (totalRows > 0) {
+      const from = startIdx + 1
+      const to = startIdx + pageRows.length
+      $('#paginationInfo').textContent = `第 ${from}-${to} ${isX ? '条' : '篇'}，共 ${totalRows} ${isX ? '条' : '篇'}`
+      $('#pageIndicator').textContent = `${state.page} / ${totalPages}`
+      $('#btnPrevPage').disabled = state.page <= 1
+      $('#btnNextPage').disabled = state.page >= totalPages
+    }
+  }
+
+  if (pageRows.length === 0) {
     tbody.innerHTML = `<tr><td colspan="9" class="empty-state">没有匹配的${isX ? '帖子（请先通过浏览器扩展同步 X 数据）' : '文章（可切换时间范围或取消勾选「隐藏 0 阅读」）'}</td></tr>`
     return
   }
 
-  tbody.innerHTML = rows.map((a, idx) => {
+  tbody.innerHTML = pageRows.map((a, idx) => {
     const pKeys = Object.keys(a.platforms || {})
     const publishedAt = getArticlePublishedAt(a) || '—'
     const lastSync = pKeys.length
@@ -1034,7 +1068,7 @@ function renderTable(articles) {
     const isExpanded = state.expandedSlug === a.slug
 
     if (isX) {
-      const pt = a.postType || 'original'
+      const pt = effectiveXPostType(a)
       const ptBadge = `<span class="badge badge-x">${POST_TYPE_LABELS[pt] || pt}</span>`
       const chips = `${a.hasMedia ? '<span class="tag-chip">图</span>' : ''}${a.hasLink ? '<span class="tag-chip">链</span>' : ''}`
       const metaParts = [a.authorHandle || '@x', `${a.fullText ? a.fullText.length : 0} 字`]
@@ -1087,7 +1121,7 @@ function renderTable(articles) {
 
   tbody.querySelectorAll('tr.article-row[data-row-idx]').forEach((tr) => {
     tr.addEventListener('click', () => {
-      const a = rows[Number(tr.dataset.rowIdx)]
+      const a = pageRows[Number(tr.dataset.rowIdx)]
       if (!a) return
       state.expandedSlug = state.expandedSlug === a.slug ? null : a.slug
       renderTable(state.scopedArticles)
@@ -1098,7 +1132,7 @@ function renderTable(articles) {
   const expandRow = tbody.querySelector('tr.detail-expand-row')
   if (expandRow) {
     const slug = expandRow.dataset.expandFor
-    const art = rows.find(r => r.slug === slug)
+    const art = pageRows.find(r => r.slug === slug)
     const saveBtn = expandRow.querySelector('.inline-save-note')
     const textarea = expandRow.querySelector('.inline-note-input')
     const statusEl = expandRow.querySelector('.inline-note-status')
@@ -1215,6 +1249,11 @@ function openArticleDrawer(article) {
     const searchEl = $('#searchInput')
     if (searchEl) searchEl.value = ''
   }
+  const allRows = getSortedTableRows(state.scopedArticles)
+  const hitIdx = allRows.findIndex(r => r.slug === article.slug)
+  if (hitIdx >= 0) {
+    state.page = Math.floor(hitIdx / state.pageSize) + 1
+  }
   state.expandedSlug = article.slug
   renderTable(state.scopedArticles)
   const targetRow = document.querySelector(`tr.article-row[data-slug="${CSS.escape(article.slug)}"]`)
@@ -1235,7 +1274,7 @@ function renderXFormatDistribution(scoped) {
   if (!box) return
   const counts = new Map()
   for (const a of scoped || []) {
-    const pt = a.postType || 'original'
+    const pt = effectiveXPostType(a)
     const prev = counts.get(pt) || { count: 0, views: 0 }
     prev.count += 1
     prev.views += Number(a.totals?.views || 0)
@@ -1408,7 +1447,9 @@ function renderScopedView() {
   const isX = state.platform === 'x'
   let scoped = filterByRange(data.articles, state.range)
   if (isX && state.postType !== 'all') {
-    scoped = scoped.filter(a => (a.postType || 'original') === state.postType)
+    scoped = state.postType === 'non_reply'
+      ? scoped.filter(a => effectiveXPostType(a) !== 'reply')
+      : scoped.filter(a => effectiveXPostType(a) === state.postType)
   }
   state.scopedArticles = scoped
 
@@ -1629,9 +1670,10 @@ async function fetchDashboard({ force = false } = {}) {
 function switchPlatform(next) {
   state.platform = ['wechat', 'x', 'overview'].includes(next) ? next : 'wechat'
   state.expandedSlug = null
-  state.postType = 'all'
+  state.page = 1
+  state.postType = 'non_reply'
   const filterEl = $('#postTypeFilter')
-  if (filterEl) filterEl.value = 'all'
+  if (filterEl) filterEl.value = 'non_reply'
   localStorage.setItem('c7s-platform', state.platform)
   applyPlatformChrome()
   fetchDashboard({ force: true })
@@ -1644,7 +1686,8 @@ $('#platformTabs')?.addEventListener('click', (e) => {
 })
 
 $('#postTypeFilter')?.addEventListener('change', (e) => {
-  state.postType = e.target.value || 'all'
+  state.postType = e.target.value || 'non_reply'
+  state.page = 1
   renderScopedView()
 })
 
@@ -1661,6 +1704,7 @@ $('#rangeTabs').addEventListener('click', (e) => {
   const btn = e.target.closest('.tab')
   if (!btn) return
   state.range = btn.dataset.range
+  state.page = 1
   $('#rangeTabs').querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el === btn))
   renderScopedView()
 })
@@ -2075,6 +2119,7 @@ $('#rankTabs').addEventListener('click', (e) => {
 
 $('#searchInput').addEventListener('input', (e) => {
   state.query = e.target.value
+  state.page = 1
   renderTable(state.scopedArticles)
 })
 
@@ -2083,10 +2128,29 @@ if (hideZeroCheckbox) {
   hideZeroCheckbox.checked = state.hideZero
   hideZeroCheckbox.addEventListener('change', (e) => {
     state.hideZero = e.target.checked
+    state.page = 1
     localStorage.setItem('c7s-hide-zero', String(state.hideZero))
     renderTable(state.scopedArticles)
   })
 }
+
+$('#btnPrevPage')?.addEventListener('click', () => {
+  if (state.page <= 1) return
+  state.page -= 1
+  renderTable(state.scopedArticles)
+})
+
+$('#btnNextPage')?.addEventListener('click', () => {
+  state.page += 1
+  renderTable(state.scopedArticles)
+})
+
+$('#pageSizeSelect')?.addEventListener('change', (e) => {
+  const next = Number(e.target.value || 20)
+  state.pageSize = [20, 50, 100].includes(next) ? next : 20
+  state.page = 1
+  renderTable(state.scopedArticles)
+})
 
 document.querySelectorAll('.data-table th.sortable').forEach((th) => {
   th.addEventListener('click', () => {
@@ -2099,6 +2163,7 @@ document.querySelectorAll('.data-table th.sortable').forEach((th) => {
       state.sortBy = key
       state.sortDir = 'desc'
     }
+    state.page = 1
     renderTable(state.scopedArticles)
   })
 })

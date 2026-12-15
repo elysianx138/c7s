@@ -217,11 +217,12 @@
         </div>
         <div class="table-tools">
           <select id="postTypeFilter" class="input hidden" style="width:auto">
-            <option value="all">全部形态</option>
+            <option value="non_reply">原创/串推/引用（不含评论）</option>
+            <option value="all">全部形态（含评论）</option>
             <option value="original">仅原创</option>
-            <option value="thread">Thread</option>
-            <option value="quote">引用</option>
-            <option value="reply">回复</option>
+            <option value="thread">仅串推</option>
+            <option value="quote">仅引用</option>
+            <option value="reply">仅评论回复</option>
           </select>
           <label class="toggle-chip" title="隐藏曝光/阅读量为 0 的未发布草稿或旧记录">
             <input type="checkbox" id="toggleHideZero" checked />
@@ -247,6 +248,19 @@
           </thead>
           <tbody id="articleTableBody"></tbody>
         </table>
+      </div>
+      <div class="table-pagination" id="tablePagination">
+        <div class="pagination-info" id="paginationInfo">—</div>
+        <div class="pagination-controls">
+          <select id="pageSizeSelect" class="input select-sm" title="每页显示条数">
+            <option value="20" selected>20 条/页</option>
+            <option value="50">50 条/页</option>
+            <option value="100">100 条/页</option>
+          </select>
+          <button type="button" class="btn btn-xs btn-ghost" id="btnPrevPage">上一页</button>
+          <span class="pagination-page" id="pageIndicator">1 / 1</span>
+          <button type="button" class="btn btn-xs btn-ghost" id="btnNextPage">下一页</button>
+        </div>
       </div>
     </section>
   </main>
