@@ -9,6 +9,7 @@ import { AnalyticsStore } from '../server/store.mjs'
 import {
   CONTENT_REQUESTED_METRICS,
   buildContentQueryVariables,
+  buildOverviewQueryVariables,
   extractQueryIdsFromBundle,
   mergeTimelineAndAnalytics,
   parseAccountOverviewMetrics,
@@ -431,9 +432,29 @@ describe('6. X Adapter Parsers & Multi-Platform Unified Store', () => {
     assert.equal(vars.requested_metrics.length, 15)
     assert.equal(vars.requested_metrics, CONTENT_REQUESTED_METRICS)
 
+    const ovVars = buildOverviewQueryVariables(new Date('2026-12-15T12:00:00.000Z'), 7)
+    assert.equal(typeof ovVars.current_from, 'number')
+    assert.equal(typeof ovVars.current_to, 'number')
+    assert.equal(typeof ovVars.prev_from, 'number')
+    assert.equal(typeof ovVars.prev_to, 'number')
+    assert.equal(typeof ovVars.backfill_from, 'number')
+    assert.equal(typeof ovVars.backfill_to, 'number')
+    assert.equal(ovVars.current_from_iso, '2026-12-09T00:00:00.000Z')
+    assert.equal(ovVars.current_to_iso, '2026-12-16T00:00:00.000Z')
+    assert.equal(ovVars.prev_from_iso, '2026-12-02T00:00:00.000Z')
+    assert.equal(ovVars.prev_to_iso, '2026-12-09T00:00:00.000Z')
+
     assert.deepEqual(
       parseAccountOverviewMetrics({ data: { viewer: { verified_followers: 34, realtime_active_followers: 55 } } }),
       { verifiedFollowers: 34, activeFollowers24h: 55 },
+    )
+    assert.deepEqual(
+      parseAccountOverviewMetrics({ data: { viewer: { verified_followers: { count: 34 }, realtime_active_followers: { last_24h: 55, last_7d: 62 } } } }),
+      { verifiedFollowers: 34, activeFollowers24h: 55 },
+    )
+    assert.deepEqual(
+      parseAccountOverviewMetrics({ data: { viewer: { active_followers: [{ window: '24h', count: 55 }, { window: '7d', count: 65 }] } } }),
+      { verifiedFollowers: 0, activeFollowers24h: 55 },
     )
   })
 

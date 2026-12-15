@@ -1498,7 +1498,11 @@ function renderScopedView() {
       const vfPct = totalFans > 0 ? ` (${((vf / totalFans) * 100).toFixed(1)}%)` : ''
       qParts.push(`蓝标粉 ${fmtNum(vf)}${vfPct}`)
     }
-    if (data.audience?.activeFollowers24h > 0) qParts.push(`24h活粉 ${fmtNum(data.audience.activeFollowers24h)}`)
+    if (data.audience?.activeFollowers24h > 0) {
+      const af = Number(data.audience.activeFollowers24h || 0)
+      const afPct = totalFans > 0 ? ` (${((af / totalFans) * 100).toFixed(1)}%)` : ''
+      qParts.push(`24h活粉 ${fmtNum(af)}${afPct}`)
+    }
     const qStr = qParts.length ? ` · ${qParts.join(' · ')}` : ''
     $('#kpiFollowers').textContent = fmtNum(totalFans)
     $('#kpiFollowersSub').textContent = handle

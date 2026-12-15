@@ -46,25 +46,82 @@ export function buildContentQueryVariables(now = new Date(), days = DEFAULT_X_SY
 
 export function buildOverviewQueryVariables(now = new Date(), days = 7) {
   const end = new Date(now)
-  const curFrom = new Date(end.getTime() - Math.max(1, days - 1) * 86400_000)
-  const prevTo = new Date(curFrom.getTime() - 86400_000)
-  const prevFrom = new Date(prevTo.getTime() - Math.max(1, days - 1) * 86400_000)
-  const ymd = d => d.toISOString().slice(0, 10)
+  const spanDays = Math.max(1, days)
+  const endDayMs = Date.UTC(end.getUTCFullYear(), end.getUTCMonth(), end.getUTCDate()) + 86400_000
+  const curFromMs = endDayMs - spanDays * 86400_000
+  const prevToMs = curFromMs
+  const prevFromMs = prevToMs - spanDays * 86400_000
+  const backfillFromMs = endDayMs - 2 * 86400_000
+  const backfillToMs = endDayMs
   return {
     include_previous: true,
-    current_from: ymd(curFrom),
-    current_from_iso: `${ymd(curFrom)}T00:00:00.000Z`,
-    current_to: ymd(end),
-    current_to_iso: `${ymd(end)}T23:59:59.999Z`,
-    prev_from: ymd(prevFrom),
-    prev_from_iso: `${ymd(prevFrom)}T00:00:00.000Z`,
-    prev_to: ymd(prevTo),
-    prev_to_iso: `${ymd(prevTo)}T23:59:59.999Z`,
-    backfill_from: ymd(prevFrom),
-    backfill_to: ymd(end),
+    current_from: curFromMs,
+    current_from_iso: new Date(curFromMs).toISOString(),
+    current_to: endDayMs,
+    current_to_iso: new Date(endDayMs).toISOString(),
+    prev_from: prevFromMs,
+    prev_from_iso: new Date(prevFromMs).toISOString(),
+    prev_to: prevToMs,
+    prev_to_iso: new Date(prevToMs).toISOString(),
+    backfill_from: backfillFromMs,
+    backfill_to: backfillToMs,
     show_realtime_active_followers: true,
     show_verified_followers: true,
   }
+}
+
+function extractMetricCount(val, prefer24h = false) {
+  if (typeof val === 'number' || (typeof val === 'string' && /^\d+$/.test(val))) {
+    return toNonNegInt(val)
+  }
+  if (Array.isArray(val)) {
+    if (prefer24h) {
+      for (const el of val) {
+        if (!el || typeof el !== 'object') continue
+        const labelHit = ['window', 'period', 'timeframe', 'range', 'label', 'key', 'bucket', 'name']
+          .some(f => typeof el[f] === 'string' && /24h|24_h|last_24|1d|day/i.test(el[f]))
+        if (labelHit) {
+          const hit = extractMetricCount(el, true)
+          if (hit > 0) return hit
+        }
+      }
+    }
+    for (const el of val) {
+      const n = extractMetricCount(el, prefer24h)
+      if (n > 0) return n
+    }
+    return 0
+  }
+  if (val && typeof val === 'object') {
+    const entries = Object.entries(val)
+    if (prefer24h) {
+      for (const [k, v] of entries) {
+        if (/24h|24_h|last_24|hours_24|1d|daily/i.test(k)) {
+          const n = extractMetricCount(v, true)
+          if (n > 0) return n
+        }
+      }
+      for (const [k, v] of entries) {
+        if (/count|value|total|current|active/i.test(k)) {
+          const n = extractMetricCount(v, true)
+          if (n > 0) return n
+        }
+      }
+    }
+    else {
+      for (const [k, v] of entries) {
+        if (/count|value|total|current/i.test(k)) {
+          const n = extractMetricCount(v, false)
+          if (n > 0) return n
+        }
+      }
+    }
+    for (const [, v] of entries) {
+      const n = extractMetricCount(v, prefer24h)
+      if (n > 0) return n
+    }
+  }
+  return 0
 }
 
 export function parseAccountOverviewMetrics(json) {
@@ -83,16 +140,15 @@ export function parseAccountOverviewMetrics(json) {
       continue
     }
     for (const [k, v] of Object.entries(node)) {
-      if (typeof v === 'number' || (typeof v === 'string' && /^\d+$/.test(v))) {
-        const n = toNonNegInt(v)
-        if (/^verified_follower(?:s|_count|s_count)?$/i.test(k) && n > verifiedFollowers) {
-          verifiedFollowers = n
-        }
-        if (/^(?:realtime_)?active_follower(?:s|_count|s_count)?$/i.test(k) && n > activeFollowers24h) {
-          activeFollowers24h = n
-        }
+      if (/verified_follower/i.test(k)) {
+        const n = extractMetricCount(v, false)
+        if (n > verifiedFollowers) verifiedFollowers = n
       }
-      else if (v && typeof v === 'object') {
+      if (/active_follower/i.test(k)) {
+        const n = extractMetricCount(v, true)
+        if (n > activeFollowers24h) activeFollowers24h = n
+      }
+      if (v && typeof v === 'object') {
         stack.push(v)
       }
     }
