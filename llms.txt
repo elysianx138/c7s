@@ -33,5 +33,5 @@ Run with `node server/mcp.mjs` (Node.js >= 22.0.0). Env vars: `C7S_DATA_FILE` (o
 
 ## Optional
 
-- [package.json](./package.json): Repository metadata (`v1.0.0`) and optional Node HTTP startup scripts (`start`, `start:bg`, `start:no-browser`).
+- [package.json](./package.json): Repository metadata (`v1.1.0`) and optional Node HTTP startup scripts (`start`, `start:bg`, `start:no-browser`).
 - [web/index.html](./web/index.html): Static frontend served by the optional local Node server (`server/index.mjs`).

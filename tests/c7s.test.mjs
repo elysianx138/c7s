@@ -9,6 +9,7 @@ import { AnalyticsStore } from '../server/store.mjs'
 import {
   CONTENT_REQUESTED_METRICS,
   buildContentQueryVariables,
+  buildOverviewQueryVariables,
   extractQueryIdsFromBundle,
   mergeTimelineAndAnalytics,
   parseAccountOverviewMetrics,
@@ -427,13 +428,33 @@ describe('6. X Adapter Parsers & Multi-Platform Unified Store', () => {
     const vars = buildContentQueryVariables(new Date('2026-12-15T12:00:00.000Z'), 7)
     assert.equal(vars.from_time, '2026-12-09T00:00:00.000Z')
     assert.equal(vars.to_time, '2026-12-15T23:59:59.999Z')
-    assert.equal(vars.max_results, 1000)
+    assert.equal(vars.max_results, 200)
     assert.equal(vars.requested_metrics.length, 15)
     assert.equal(vars.requested_metrics, CONTENT_REQUESTED_METRICS)
+
+    const ovVars = buildOverviewQueryVariables(new Date('2026-12-15T12:00:00.000Z'), 7)
+    assert.equal(typeof ovVars.current_from, 'number')
+    assert.equal(typeof ovVars.current_to, 'number')
+    assert.equal(typeof ovVars.prev_from, 'number')
+    assert.equal(typeof ovVars.prev_to, 'number')
+    assert.equal(typeof ovVars.backfill_from, 'number')
+    assert.equal(typeof ovVars.backfill_to, 'number')
+    assert.equal(ovVars.current_from_iso, '2026-12-09T00:00:00.000Z')
+    assert.equal(ovVars.current_to_iso, '2026-12-16T00:00:00.000Z')
+    assert.equal(ovVars.prev_from_iso, '2026-12-02T00:00:00.000Z')
+    assert.equal(ovVars.prev_to_iso, '2026-12-09T00:00:00.000Z')
 
     assert.deepEqual(
       parseAccountOverviewMetrics({ data: { viewer: { verified_followers: 34, realtime_active_followers: 55 } } }),
       { verifiedFollowers: 34, activeFollowers24h: 55 },
+    )
+    assert.deepEqual(
+      parseAccountOverviewMetrics({ data: { viewer: { verified_followers: { count: 34 }, realtime_active_followers: { last_24h: 55, last_7d: 62 } } } }),
+      { verifiedFollowers: 34, activeFollowers24h: 55 },
+    )
+    assert.deepEqual(
+      parseAccountOverviewMetrics({ data: { viewer: { active_followers: [{ window: '24h', count: 55 }, { window: '7d', count: 65 }] } } }),
+      { verifiedFollowers: 0, activeFollowers24h: 55 },
     )
   })
 
@@ -619,5 +640,40 @@ describe('6. X Adapter Parsers & Multi-Platform Unified Store', () => {
     const wxSummary = store.getDashboardSummary({ platform: 'wechat' })
     assert.equal(wxSummary.articles.length, 1)
     assert.equal(wxSummary.radar.map(r => r.key).join(','), 'reach,completion,interaction,share,growth')
+
+    // Reply classification & maxItems cap prioritizing non-replies
+    const extraAnalytics = parseContentAnalyticsPage({
+      data: {
+        viewer_v2: {
+          items: [
+            {
+              rest_id: '201',
+              details: { full_text: '@other_user thanks for testing!', created_at_ms: Date.parse('2026-12-15T00:00:00Z') },
+              organic_metrics_total: [{ metric_type: 'Impressions', metric_value: 5000 }],
+            },
+            {
+              rest_id: '202',
+              details: { full_text: 'Reply without @ prefix', in_reply_to_status_id_str: '900', created_at_ms: Date.parse('2026-12-15T01:00:00Z') },
+              organic_metrics_total: [{ metric_type: 'Impressions', metric_value: 3000 }],
+            },
+            {
+              rest_id: '203',
+              details: { full_text: 'Standalone original post from analytics', created_at_ms: Date.parse('2026-12-14T00:00:00Z') },
+              organic_metrics_total: [{ metric_type: 'Impressions', metric_value: 800 }],
+            },
+          ],
+        },
+      },
+    })
+    assert.equal(extraAnalytics.get('201').postType, 'reply')
+    assert.equal(extraAnalytics.get('202').postType, 'reply')
+    assert.equal(extraAnalytics.get('203').postType, 'original')
+
+    const capped = mergeTimelineAndAnalytics(parsed.items, extraAnalytics, 'indie_dev', { maxItems: 3 })
+    assert.equal(capped.length, 3)
+    assert.deepEqual(
+      capped.map(i => i.postType).filter(pt => pt !== 'reply').length,
+      3,
+    )
   })
 })

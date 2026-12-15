@@ -181,6 +181,9 @@ function buildOverviewData(range = 'all', platform = 'wechat') {
               ? Number(((data.audience.verifiedFollowers / data.audience.totalFollowers) * 100).toFixed(1))
               : null,
             activeFollowers24h: Number(data.audience.activeFollowers24h || 0),
+            activeFollowerRate24hPct: data.audience.totalFollowers > 0 && data.audience.activeFollowers24h > 0
+              ? Number(((data.audience.activeFollowers24h / data.audience.totalFollowers) * 100).toFixed(1))
+              : null,
           }
         : null,
       deltas: data.deltas,
@@ -712,7 +715,7 @@ function handleRequest(req) {
           },
           serverInfo: {
             name: 'c7s-mcp',
-            version: '1.0.0',
+            version: '1.1.0',
           },
         },
       })
