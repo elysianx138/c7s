@@ -20,6 +20,11 @@
         <span class="brand-name">c7s</span>
         <span class="brand-tag">v1.0 Local</span>
       </div>
+      <nav class="platform-tabs" id="platformTabs" aria-label="平台切换">
+        <button class="tab active" data-platform="wechat">公众号</button>
+        <button class="tab" data-platform="x">𝕏</button>
+        <button class="tab" data-platform="overview">总览</button>
+      </nav>
       <nav class="platform-tabs range-tabs" id="rangeTabs" aria-label="时间范围">
         <button class="tab active" data-range="all">全部</button>
         <button class="tab" data-range="30d">近 30 天</button>
@@ -54,17 +59,19 @@
       </div>
       <button class="btn btn-icon" id="btnPrivacy" title="隐私/录屏模式（隐藏敏感金额与粉丝数）">👁</button>
       <button class="btn btn-primary" id="btnSyncNow">立即同步</button>
-      <a class="btn btn-ghost" href="https://mp.weixin.qq.com/" target="_blank" rel="noreferrer">公众号后台</a>
+      <a class="btn btn-ghost" id="btnPlatformLink" href="https://mp.weixin.qq.com/" target="_blank" rel="noreferrer">公众号后台</a>
       <button class="btn btn-icon" id="btnTheme" title="切换浅色/暗色">◐</button>
     </div>
   </header>
 
-  <main class="container">
+  <section class="container hidden" id="overviewSection"></section>
+
+  <main class="container" id="mainDashboard">
     <!-- Layer 1: 30s Overview KPIs -->
     <section class="kpi-grid" id="kpiGrid">
       <article class="card kpi-card">
         <div class="kpi-head">
-          <span class="kpi-label">总阅读量</span>
+          <span class="kpi-label" id="kpiLabelViews">总阅读量</span>
           <span class="kpi-scope" id="kpiScopeViews">全部文章</span>
         </div>
         <div class="kpi-val-row">
@@ -75,7 +82,7 @@
       </article>
       <article class="card kpi-card">
         <div class="kpi-head">
-          <span class="kpi-label">总互动量</span>
+          <span class="kpi-label" id="kpiLabelInter">总互动量</span>
           <span class="kpi-scope" id="kpiScopeInter">全部文章</span>
         </div>
         <div class="kpi-val-row">
@@ -86,7 +93,7 @@
       </article>
       <article class="card kpi-card">
         <div class="kpi-head">
-          <span class="kpi-label">平均完读率</span>
+          <span class="kpi-label" id="kpiLabelComp">平均完读率</span>
           <span class="kpi-scope" id="kpiScopeComp">全部文章</span>
         </div>
         <div class="kpi-value" id="kpiCompletion">0%</div>
@@ -94,7 +101,7 @@
       </article>
       <article class="card kpi-card">
         <div class="kpi-head">
-          <span class="kpi-label">粉丝总数</span>
+          <span class="kpi-label" id="kpiLabelFollowers">粉丝总数</span>
           <span class="kpi-scope kpi-scope-fixed">账号大盘</span>
         </div>
         <div class="kpi-value sensitive" id="kpiFollowers">0</div>
@@ -102,8 +109,8 @@
       </article>
       <article class="card kpi-card">
         <div class="kpi-head">
-          <span class="kpi-label">流量主收入</span>
-          <span class="kpi-scope kpi-scope-fixed">近 30 日</span>
+          <span class="kpi-label" id="kpiLabelFifth">流量主收入</span>
+          <span class="kpi-scope kpi-scope-fixed" id="kpiScopeFifth">近 30 日</span>
         </div>
         <div class="kpi-val-row">
           <div class="kpi-value sensitive" id="kpiRevenueValue">¥0.00</div>
@@ -113,17 +120,17 @@
       </article>
     </section>
 
-    <!-- Layer 2: Core Review — Quadrant Scatter + Revenue Trend -->
+    <!-- Layer 2: Core Review — Quadrant Scatter + Revenue/Funnel Trend -->
     <section class="charts-grid-2">
       <article class="card chart-card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">阅读 × 完读率分布</h2>
+            <h2 class="card-title" id="quadrantTitle">阅读 × 完读率分布</h2>
             <p class="card-desc" id="quadrantDesc">横轴阅读量（对数刻度），纵轴完读率 · 点击圆点查看单篇详情</p>
           </div>
           <div class="legend">
-            <span class="legend-item"><i class="dot dot-primary"></i>高阅读 · 高完读</span>
-            <span class="legend-item"><i class="dot dot-accent"></i>其他文章</span>
+            <span class="legend-item" id="quadrantLegendPrimary"><i class="dot dot-primary"></i>高阅读 · 高完读</span>
+            <span class="legend-item" id="quadrantLegendOther"><i class="dot dot-accent"></i>其他文章</span>
           </div>
         </div>
         <div class="chart-box" id="quadrantChart"></div>
@@ -132,10 +139,16 @@
       <article class="card chart-card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">流量主收益与曝光（近 30 日）</h2>
+            <h2 class="card-title" id="revenueCardTitle">流量主收益与曝光（近 30 日）</h2>
             <p class="card-desc" id="revenueMeta">按平台原生流量主接口拉取</p>
           </div>
-          <span class="badge badge-muted sensitive" id="revenueBadge">¥0.00</span>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="mini-tabs" id="trendTabs">
+              <button class="mini-tab active" data-trend="revenue">收益与曝光</button>
+              <button class="mini-tab" data-trend="views">阅读趋势</button>
+            </div>
+            <span class="badge badge-muted sensitive" id="revenueBadge">¥0.00</span>
+          </div>
         </div>
         <div class="chart-box sensitive" id="revenueChart"></div>
       </article>
@@ -161,7 +174,7 @@
       <article class="card chart-card">
         <div class="card-head">
           <div>
-            <h2 class="card-title">读者画像 &amp; 维度概览</h2>
+            <h2 class="card-title" id="insightCardTitle">读者画像 &amp; 维度概览</h2>
             <p class="card-desc" id="personaMeta">同步平台用户属性后自动展示</p>
           </div>
           <div class="mini-tabs" id="insightTabs">
@@ -171,19 +184,20 @@
           </div>
         </div>
         <div class="insight-panel" id="panelDemo">
-          <div class="persona-body">
+          <div class="persona-body" id="personaBody">
             <div class="persona-block">
               <div class="sub-label-row">
-                <span class="sub-label">性别分布</span>
+                <span class="sub-label" id="personaSub1">性别分布</span>
                 <span class="badge badge-wechat sensitive" id="followerBadge">粉丝 —</span>
               </div>
               <div id="genderChart"></div>
             </div>
             <div class="persona-block">
-              <div class="sub-label">年龄分布</div>
+              <div class="sub-label" id="personaSub2">年龄分布</div>
               <div id="ageChart"></div>
             </div>
           </div>
+          <div class="hidden" id="xFormatChart"></div>
         </div>
         <div class="insight-panel hidden" id="panelRegion">
           <div id="provinceChart"></div>
@@ -198,13 +212,20 @@
     <section class="card table-card">
       <div class="card-head">
         <div>
-          <h2 class="card-title">文章数据明细</h2>
+          <h2 class="card-title" id="tableTitle">文章数据明细</h2>
           <p class="card-desc" id="tableSummary">点击表头排序 · 点击任意行查看单篇详情</p>
         </div>
         <div class="table-tools">
-          <label class="toggle-chip" title="隐藏阅读量为 0 的未发布草稿或重发前旧记录">
+          <select id="postTypeFilter" class="input hidden" style="width:auto">
+            <option value="all">全部形态</option>
+            <option value="original">仅原创</option>
+            <option value="thread">Thread</option>
+            <option value="quote">引用</option>
+            <option value="reply">回复</option>
+          </select>
+          <label class="toggle-chip" title="隐藏曝光/阅读量为 0 的未发布草稿或旧记录">
             <input type="checkbox" id="toggleHideZero" checked />
-            <span>隐藏 0 阅读</span>
+            <span id="hideZeroLabel">隐藏 0 阅读</span>
           </label>
           <input type="search" id="searchInput" class="input" placeholder="搜索文章标题..." />
         </div>
@@ -213,14 +234,14 @@
         <table class="data-table">
           <thead>
             <tr>
-              <th>文章标题</th>
-              <th>平台</th>
+              <th id="thTitle">文章标题</th>
+              <th id="thPlatform">平台</th>
               <th class="sortable" data-sort="publishedAt">发布日期 <span class="sort-icon"></span></th>
-              <th class="num sortable" data-sort="views">阅读量 <span class="sort-icon"></span></th>
-              <th class="num sortable" data-sort="likes">点赞 <span class="sort-icon"></span></th>
-              <th class="num sortable" data-sort="shares">转发 <span class="sort-icon"></span></th>
-              <th class="num sortable" data-sort="completionRate">完读率 <span class="sort-icon"></span></th>
-              <th class="num sortable" data-sort="interactionRate">互动率 <span class="sort-icon"></span></th>
+              <th class="num sortable" data-sort="views"><span id="thViews">阅读量</span> <span class="sort-icon"></span></th>
+              <th class="num sortable" data-sort="likes"><span id="thLikes">点赞</span> <span class="sort-icon"></span></th>
+              <th class="num sortable" data-sort="shares"><span id="thShares">转发</span> <span class="sort-icon"></span></th>
+              <th class="num sortable" data-sort="completionRate"><span id="thComp">完读率</span> <span class="sort-icon"></span></th>
+              <th class="num sortable" data-sort="interactionRate"><span id="thInter">互动率</span> <span class="sort-icon"></span></th>
               <th>最近同步</th>
             </tr>
           </thead>

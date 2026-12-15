@@ -3,8 +3,10 @@ import { existsSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 export const ALLOWED_PERMISSIONS = ['storage', 'unlimitedStorage', 'alarms', 'tabs']
+export const ALLOWED_OPTIONAL_PERMISSIONS = ['cookies']
 export const ALLOWED_HOST_PERMISSIONS = ['https://mp.weixin.qq.com/*', 'http://127.0.0.1:8810/*']
-export const ALLOWED_EXTENSION_HOSTS = new Set(['mp.weixin.qq.com', '127.0.0.1'])
+export const ALLOWED_OPTIONAL_HOST_PERMISSIONS = ['https://x.com/*']
+export const ALLOWED_EXTENSION_HOSTS = new Set(['mp.weixin.qq.com', '127.0.0.1', 'x.com'])
 
 /**
  * Validate Chrome MV3 manifest permissions, host permissions, and declared icon assets.
@@ -24,6 +26,20 @@ export function checkManifestPermissions(manifest, extensionDir = null) {
     assert.ok(
       ALLOWED_HOST_PERMISSIONS.includes(host),
       `Unauthorized manifest host_permission "${host}". Allowed: ${ALLOWED_HOST_PERMISSIONS.join(', ')}`,
+    )
+  }
+
+  for (const perm of manifest.optional_permissions || []) {
+    assert.ok(
+      ALLOWED_OPTIONAL_PERMISSIONS.includes(perm),
+      `Unauthorized manifest optional_permission "${perm}". Allowed: ${ALLOWED_OPTIONAL_PERMISSIONS.join(', ')}`,
+    )
+  }
+
+  for (const host of manifest.optional_host_permissions || []) {
+    assert.ok(
+      ALLOWED_OPTIONAL_HOST_PERMISSIONS.includes(host),
+      `Unauthorized manifest optional_host_permission "${host}". Allowed: ${ALLOWED_OPTIONAL_HOST_PERMISSIONS.join(', ')}`,
     )
   }
 

@@ -7,6 +7,17 @@ import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { AnalyticsStore } from '../server/store.mjs'
 import {
+  CONTENT_REQUESTED_METRICS,
+  buildContentQueryVariables,
+  extractQueryIdsFromBundle,
+  mergeTimelineAndAnalytics,
+  parseAccountOverviewMetrics,
+  parseContentAnalyticsPage,
+  parseTimelineTweets,
+  parseTwidUserId,
+  parseUserByScreenName,
+} from '../extension/x-adapter.js'
+import {
   checkDocRelativeLinks,
   checkExtensionUrls,
   checkManifestPermissions,
@@ -64,6 +75,7 @@ describe('1. Syntax, JSON & Zero-Dependency Parity', () => {
       'server/store.mjs',
       'scripts/start-local.mjs',
       'extension/local-store.js',
+      'extension/x-adapter.js',
       'extension/background.js',
       'extension/dashboard.js',
       'web/app.js',
@@ -124,6 +136,14 @@ describe('3. Negative Fault-Injection Tests (Mutation Gate)', () => {
       permissions: ['cookies'],
       host_permissions: ['https://mp.weixin.qq.com/*'],
     }), /Unauthorized manifest permission/)
+
+    assert.throws(() => checkManifestPermissions({
+      manifest_version: 3,
+      version: '1.0.0',
+      permissions: ['storage'],
+      host_permissions: ['https://mp.weixin.qq.com/*'],
+      optional_host_permissions: ['https://evil.example.com/*'],
+    }), /Unauthorized manifest optional_host_permission/)
   })
 
   it('blocks unauthorized external fetch URLs in extension source', () => {
@@ -250,6 +270,47 @@ describe('5. Real Subprocess MCP Stdio Contract (server/mcp.mjs)', () => {
       ],
     })
 
+    store.ingest({
+      platform: 'x',
+      capturedAt: '2026-12-11T04:00:00.000Z',
+      items: [
+        {
+          platformArticleId: '88001',
+          title: 'Local-first X analytics hook test',
+          fullText: 'Local-first X analytics hook test\nFull breakdown inside.',
+          publishedAt: '2026-12-08',
+          postType: 'original',
+          hasMedia: true,
+          views: 2400,
+          bookmarks: 72,
+          likes: 95,
+          comments: 14,
+          reposts: 18,
+          quotes: 4,
+          shares: 22,
+          detailExpands: 140,
+          profileVisits: 38,
+          urlClicks: 52,
+          followers: 11,
+        },
+        {
+          platformArticleId: '88002',
+          title: 'Reply in thread',
+          fullText: 'Reply in thread',
+          publishedAt: '2026-12-09',
+          postType: 'reply',
+          views: 300,
+          bookmarks: 2,
+          likes: 8,
+          comments: 1,
+          reposts: 0,
+          quotes: 0,
+          shares: 0,
+        },
+      ],
+      audience: { handle: '@demo_x', totalFollowers: 68, following: 37, isBlueVerified: true },
+    })
+
     const { code, stdout, stderr } = await runMcpRequests(dataFile, articlesDir, [
       { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05' } },
       { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
@@ -257,13 +318,15 @@ describe('5. Real Subprocess MCP Stdio Contract (server/mcp.mjs)', () => {
       { jsonrpc: '2.0', id: 4, method: 'prompts/list', params: {} },
       { jsonrpc: '2.0', id: 5, method: 'tools/call', params: { name: 'get_account_overview', arguments: { range: 'all' } } },
       { jsonrpc: '2.0', id: 6, method: 'tools/call', params: { name: 'get_recent_movers', arguments: { longTailOnly: true } } },
+      { jsonrpc: '2.0', id: 7, method: 'tools/call', params: { name: 'get_account_overview', arguments: { platform: 'x', range: 'all' } } },
+      { jsonrpc: '2.0', id: 8, method: 'tools/call', params: { name: 'list_articles', arguments: { platform: 'x', postType: 'original' } } },
     ])
 
     assert.equal(code, 0, `MCP server exited with ${code}, stderr: ${stderr}`)
     assert.equal(stderr.trim(), '', `Unexpected MCP stderr: ${stderr}`)
 
     const lines = stdout.trim().split(/\r?\n/).filter(Boolean)
-    assert.equal(lines.length, 6, 'Every stdout line must map 1:1 to a JSON-RPC response')
+    assert.equal(lines.length, 8, 'Every stdout line must map 1:1 to a JSON-RPC response')
     const byId = new Map(lines.map((line) => {
       const msg = JSON.parse(line)
       assert.equal(msg.jsonrpc, '2.0')
@@ -285,7 +348,7 @@ describe('5. Real Subprocess MCP Stdio Contract (server/mcp.mjs)', () => {
     )
     assert.deepEqual(
       byId.get(3).result.resources.map(r => r.uri),
-      ['c7s://wechat/overview', 'c7s://wechat/articles', 'c7s://wechat/movers'],
+      ['c7s://wechat/overview', 'c7s://wechat/articles', 'c7s://wechat/movers', 'c7s://x/overview'],
     )
     assert.deepEqual(
       byId.get(4).result.prompts.map(p => p.name),
@@ -299,5 +362,262 @@ describe('5. Real Subprocess MCP Stdio Contract (server/mcp.mjs)', () => {
     assert.equal(movers.movers.length, 1)
     assert.equal(movers.movers[0].isLongTail, true)
     assert.equal(movers.movers[0].viewsDelta, 350)
+
+    const xOverview = JSON.parse(byId.get(7).result.content[0].text)
+    assert.equal(xOverview.platform, 'x')
+    assert.equal(xOverview.scopedPostMetrics.totalImpressions, 2700)
+    assert.equal(xOverview.scopedPostMetrics.totalBookmarks, 74)
+    assert.equal(xOverview.scopedPostMetrics.totalDetailExpands, 140)
+    assert.equal(xOverview.accountAudience.handle, '@demo_x')
+
+    const xOriginals = JSON.parse(byId.get(8).result.content[0].text)
+    assert.equal(xOriginals.platform, 'x')
+    assert.equal(xOriginals.totalMatched, 1)
+    assert.equal(xOriginals.articles[0].postType, 'original')
+    assert.equal(xOriginals.articles[0].bookmarks, 72)
+  })
+})
+
+describe('6. X Adapter Parsers & Multi-Platform Unified Store', () => {
+  const tempDir = mkdtempSync(join(tmpdir(), 'c7s-x-test-'))
+  after(() => { rmSync(tempDir, { recursive: true, force: true }) })
+
+  it('extracts queryIds from bundle text and parses twid/UserByScreenName shapes', () => {
+    const bundle = 'a={queryId:"XYZ123_abc",operationName:"UserOriginalsTimeline"},b={queryId:"QID_999",operationName:"contentPageQuery"}'
+    assert.deepEqual(extractQueryIdsFromBundle(bundle), {
+      UserOriginalsTimeline: 'XYZ123_abc',
+      contentPageQuery: 'QID_999',
+    })
+
+    assert.equal(parseTwidUserId('u%3D2038528342291578883'), '2038528342291578883')
+    assert.equal(parseTwidUserId('u=123456'), '123456')
+    assert.equal(parseTwidUserId('invalid'), '')
+
+    const modern = parseUserByScreenName({
+      data: {
+        user: {
+          result: {
+            rest_id: '2038528342291578883',
+            is_blue_verified: true,
+            core: { screen_name: 'Elysianx1f', name: 'Elysian' },
+            relationship_counts: { followers: 68, following: 37 },
+            tweet_counts: { statuses: 192 },
+          },
+        },
+      },
+    })
+    assert.deepEqual(modern, {
+      restId: '2038528342291578883',
+      screenName: 'Elysianx1f',
+      name: 'Elysian',
+      isBlueVerified: true,
+      followersCount: 68,
+      followingCount: 37,
+      statusesCount: 192,
+    })
+
+    const legacy = parseUserByScreenName({
+      rest_id: '999',
+      is_blue_verified: false,
+      legacy: { screen_name: 'demo', name: 'Demo', followers_count: 420, friends_count: 50, statuses_count: 88 },
+    })
+    assert.equal(legacy.followersCount, 420)
+    assert.equal(legacy.statusesCount, 88)
+
+    const vars = buildContentQueryVariables(new Date('2026-12-15T12:00:00.000Z'), 7)
+    assert.equal(vars.from_time, '2026-12-09T00:00:00.000Z')
+    assert.equal(vars.to_time, '2026-12-15T23:59:59.999Z')
+    assert.equal(vars.max_results, 1000)
+    assert.equal(vars.requested_metrics.length, 15)
+    assert.equal(vars.requested_metrics, CONTENT_REQUESTED_METRICS)
+
+    assert.deepEqual(
+      parseAccountOverviewMetrics({ data: { viewer: { verified_followers: 34, realtime_active_followers: 55 } } }),
+      { verifiedFollowers: 34, activeFollowers24h: 55 },
+    )
+  })
+
+  it('parses UserOriginalsTimeline tweets, classifies postTypes, skips retweets, and merges contentPageQuery', () => {
+    const timelineJson = {
+      data: {
+        user: {
+          result: {
+            timeline_v2: {
+              timeline: {
+                instructions: [
+                  {
+                    type: 'TimelineAddEntries',
+                    entries: [
+                      {
+                        entryId: 'tweet-101',
+                        content: {
+                          itemContent: {
+                            tweet_results: {
+                              result: {
+                                rest_id: '101',
+                                views: { count: '1537' },
+                                core: {
+                                  user_results: {
+                                    result: {
+                                      rest_id: '1',
+                                      is_blue_verified: true,
+                                      core: { screen_name: 'indie_dev', name: 'Indie' },
+                                      relationship_counts: { followers: 1200, following: 150 },
+                                    },
+                                  },
+                                },
+                                legacy: {
+                                  full_text: 'Shipped local-first analytics!\nHere is the breakdown.',
+                                  created_at: 'Mon Nov 10 08:00:00 +0000 2026',
+                                  favorite_count: 45,
+                                  reply_count: 9,
+                                  retweet_count: 12,
+                                  quote_count: 3,
+                                  bookmark_count: 28,
+                                  is_quote_status: false,
+                                  extended_entities: { media: [{ type: 'photo' }] },
+                                  entities: { urls: [{ expanded_url: 'https://github.com/elysianx138/c7s' }] },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                      {
+                        entryId: 'tweet-102',
+                        content: {
+                          itemContent: {
+                            tweet_results: {
+                              result: {
+                                __typename: 'TweetWithVisibilityResults',
+                                tweet: {
+                                  rest_id: '102',
+                                  views: { count: '400' },
+                                  core: { user_results: { result: { rest_id: '1', core: { screen_name: 'indie_dev' } } } },
+                                  legacy: {
+                                    full_text: 'Thread part 2: more details',
+                                    created_at: 'Tue Nov 11 08:00:00 +0000 2026',
+                                    in_reply_to_status_id_str: '101',
+                                    in_reply_to_screen_name: 'indie_dev',
+                                    favorite_count: 10,
+                                    reply_count: 1,
+                                    retweet_count: 0,
+                                    quote_count: 0,
+                                    bookmark_count: 4,
+                                  },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                      {
+                        entryId: 'tweet-rt',
+                        content: {
+                          itemContent: {
+                            tweet_results: {
+                              result: {
+                                rest_id: '999',
+                                legacy: {
+                                  full_text: 'RT @other: someone else post',
+                                  retweeted_status_result: { result: { rest_id: '888' } },
+                                },
+                              },
+                            },
+                          },
+                        },
+                      },
+                      {
+                        entryId: 'cursor-bottom-1',
+                        content: {
+                          entryType: 'TimelineTimelineCursor',
+                          cursorType: 'Bottom',
+                          value: 'DAAHCgABNextCursor',
+                        },
+                      },
+                    ],
+                  },
+                ],
+              },
+            },
+          },
+        },
+      },
+    }
+
+    const parsed = parseTimelineTweets(timelineJson, 'indie_dev')
+    assert.equal(parsed.nextCursor, 'DAAHCgABNextCursor')
+    assert.equal(parsed.authorProfile.followersCount, 1200)
+    assert.equal(parsed.items.length, 2)
+    assert.equal(parsed.items[0].postType, 'original')
+    assert.equal(parsed.items[0].views, 1537)
+    assert.equal(parsed.items[0].bookmarks, 28)
+    assert.equal(parsed.items[0].shares, 15)
+    assert.equal(parsed.items[0].hasMedia, true)
+    assert.equal(parsed.items[0].hasLink, true)
+    assert.equal(parsed.items[1].postType, 'thread')
+
+    const analyticsJson = {
+      data: {
+        viewer_v2: {
+          items: [
+            {
+              rest_id: '101',
+              organic_metrics_total: [
+                { metric_type: 'Impressions', metric_value: 1620 },
+                { metric_type: 'DetailExpands', metric_value: 94 },
+                { metric_type: 'ProfileVisits', metric_value: 22 },
+                { metric_type: 'UrlClicks', metric_value: 31 },
+                { metric_type: 'Follows', metric_value: 6 },
+                { metric_type: 'Bookmark', metric_value: 30 },
+              ],
+            },
+          ],
+        },
+      },
+    }
+    const analyticsMap = parseContentAnalyticsPage(analyticsJson)
+    const merged = mergeTimelineAndAnalytics(parsed.items, analyticsMap, 'indie_dev')
+    const t101 = merged.find(i => i.platformArticleId === '101')
+    assert.equal(t101.views, 1620)
+    assert.equal(t101.bookmarks, 30)
+    assert.equal(t101.detailExpands, 94)
+    assert.equal(t101.profileVisits, 22)
+    assert.equal(t101.urlClicks, 31)
+    assert.equal(t101.followers, 6)
+
+    // Store isolation & X-native metrics/radar inside unified AnalyticsStore
+    const store = new AnalyticsStore({ articlesDir: join(tempDir, 'articles'), dataFile: join(tempDir, 'metrics.json') })
+    store.ingest({
+      platform: 'wechat',
+      capturedAt: '2026-12-10T04:00:00.000Z',
+      items: [{ platformArticleId: 'wx1', title: 'WeChat Post', publishedAt: '2026-12-01', views: 500, completionRate: 0.6 }],
+    })
+    store.ingest({
+      platform: 'x',
+      capturedAt: '2026-12-10T04:00:00.000Z',
+      items: parsed.items,
+      audience: { handle: '@indie_dev', totalFollowers: 1200, following: 150, isBlueVerified: true },
+    })
+    store.ingest({
+      platform: 'x',
+      capturedAt: '2026-12-11T04:00:00.000Z',
+      items: merged,
+      audience: { handle: '@indie_dev', totalFollowers: 1206, following: 150, isBlueVerified: true },
+    })
+
+    const xSummary = store.getDashboardSummary({ platform: 'x' })
+    assert.equal(xSummary.articles.length, 2)
+    assert.equal(xSummary.kpi.totalBookmarks, 34)
+    assert.equal(xSummary.kpi.totalDetailExpands, 94)
+    assert.equal(xSummary.kpi.hasAnalyticsMetrics, true)
+    assert.equal(xSummary.audience.totalFollowers, 1206)
+    assert.equal(xSummary.articles[0].viewsDelta, 83)
+    assert.equal(xSummary.deltas.movers[0].isLongTail, true)
+    assert.equal(xSummary.radar.map(r => r.key).join(','), 'reach,bookmark,reply,share,expand')
+
+    const wxSummary = store.getDashboardSummary({ platform: 'wechat' })
+    assert.equal(wxSummary.articles.length, 1)
+    assert.equal(wxSummary.radar.map(r => r.key).join(','), 'reach,completion,interaction,share,growth')
   })
 })

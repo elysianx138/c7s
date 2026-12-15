@@ -1,16 +1,17 @@
 # c7s
 
-> Local-first Chrome/Edge Manifest V3 browser extension and zero-dependency Node.js stdio MCP server for WeChat Official Account creator analytics.
+> Local-first Chrome/Edge Manifest V3 browser extension and zero-dependency Node.js stdio MCP server for WeChat Official Account & X (Twitter) creator analytics.
 
-c7s (`Creator Analytics`) runs 100% locally with zero third-party cloud uploads, zero telemetry, and zero `npm install` dependencies. Version 1.0.0 focuses exclusively on WeChat Official Account (`mp.weixin.qq.com`). The browser extension stores synced metrics in `chrome.storage.local` (`c7sDb`), while an optional local Node.js (>= 22.0.0) mirror server writes `data/metrics.json` for consumption by the local MCP server.
+c7s (`Creator Analytics`) runs 100% locally with zero third-party cloud uploads, zero telemetry, and zero `npm install` dependencies. It supports both WeChat Official Account (`mp.weixin.qq.com`) and X / Twitter (`x.com`, via on-demand optional permissions). The browser extension stores synced metrics in `chrome.storage.local` (`c7sDb`), while an optional local Node.js (>= 22.0.0) mirror server writes `data/metrics.json` for consumption by the local MCP server.
 
 ## Key Files
 
 - [README.md](./README.md): User guide, quick start (no Node.js required), permission transparency table, and MCP setup.
-- [extension/manifest.json](./extension/manifest.json): Chrome/Edge MV3 manifest declaring `storage`, `unlimitedStorage`, `alarms`, `tabs`, `https://mp.weixin.qq.com/*`, and optional `http://127.0.0.1:8810/*`.
-- [extension/background.js](./extension/background.js): Extension service worker handling batch WeChat Official Account pagination, completion rates, publisher ad revenue, and audience persona sync.
-- [extension/local-store.js](./extension/local-store.js): Browser-side local storage engine (`c7sDb`), cross-day delta calculation, long-tail detection, and JSON backup import/export.
-- [extension/dashboard.html](./extension/dashboard.html): Standalone extension analytics dashboard UI (KPIs, log-scale views vs. completion quadrant, revenue trend, inline article drawers, privacy blur mode, PNG/CSV/Markdown/JSON exports, and one-click Copy for AI).
+- [extension/manifest.json](./extension/manifest.json): Chrome/Edge MV3 manifest declaring `storage`, `unlimitedStorage`, `alarms`, `tabs`, `https://mp.weixin.qq.com/*`, `http://127.0.0.1:8810/*`, and optional `cookies` + `https://x.com/*` for X sync.
+- [extension/background.js](./extension/background.js): Extension service worker handling batch WeChat Official Account pagination, completion rates, publisher ad revenue, audience persona sync, and X sync orchestration.
+- [extension/x-adapter.js](./extension/x-adapter.js): Same-origin X (Twitter) GraphQL adapter fetching timeline tweets (`UserOriginalsTimeline`), creator 15-metric analytics (`contentPageQuery`), and follower quality (`accountOverviewDailyQuery`).
+- [extension/local-store.js](./extension/local-store.js): Browser-side multi-platform local storage engine (`c7sDb`), cross-day delta calculation, long-tail detection, 14-day trend series, and JSON backup import/export.
+- [extension/dashboard.html](./extension/dashboard.html): Standalone extension analytics dashboard UI (cross-platform Overview, polymorphic WeChat & X views, log-scale quadrants, dual-tab trends, inline drawers, privacy blur mode, PNG/CSV/Markdown/JSON exports, and one-click Copy for AI).
 - [server/mcp.mjs](./server/mcp.mjs): Zero-dependency JSON-RPC 2.0 MCP server over stdio.
 - [server/store.mjs](./server/store.mjs): File-backed JSON analytics store (`data/metrics.json`) and optional local `articles/` Markdown linker.
 - [server/index.mjs](./server/index.mjs): Optional local HTTP mirror server on `127.0.0.1:8810` for dual-writing extension syncs to disk.
@@ -19,15 +20,15 @@ c7s (`Creator Analytics`) runs 100% locally with zero third-party cloud uploads,
 
 Run with `node server/mcp.mjs` (Node.js >= 22.0.0). Env vars: `C7S_DATA_FILE` (or `ANALYTICS_DB`, default `data/metrics.json`), `ARTICLES_DIR` (default `../articles`). Never write non-JSON-RPC output to `stdout`.
 
-- **Tools (7)**:
-  - `get_account_overview`: Scoped KPIs (`all`/`30d`/`7d`), 30-day publisher revenue & eCPM, audience demographics, and cross-day deltas.
-  - `list_articles`: Filter, sort, and paginate tracked articles with views, completion rates, interaction/share/follow rates, baseline ratios, and local notes.
-  - `get_quadrant_breakdown`: Split articles into 4 quadrants around median views and mean completion rate.
-  - `get_recent_movers`: Articles gaining views since the previous snapshot day, with optional `longTailOnly` (> 7 days old).
-  - `compare_groups`: Compare two keyword-matched groups of article titles across median/mean views, completion rate, share rate, and follow rate.
-  - `get_article_detail`: Single-article metrics, baseline comparisons, daily history, local note, URL, and optional local Markdown draft (`includeContent: true`).
+- **Tools (7)** (the 6 query tools accept `platform: "wechat" | "x"`, defaulting to `"wechat"`):
+  - `get_account_overview`: Scoped KPIs (`all`/`30d`/`7d`), 30-day WeChat publisher revenue & eCPM or X creator analytics (`bookmarks`, `detailExpands`, `profileVisits`, `urlClicks`) and follower quality (`verifiedFollowers`, `verifiedFollowerRatePct`, `activeFollowers24h`), audience demographics, and cross-day deltas.
+  - `list_articles`: Filter (including X `postType`), sort, and paginate tracked items with views/impressions, completion rates, bookmarks, detail expands, interaction/share/follow rates, baseline ratios, and local notes.
+  - `get_quadrant_breakdown`: Split WeChat articles (median views × mean completion rate) or X posts (median impressions × mean bookmark/interaction rate) into 4 quadrants.
+  - `get_recent_movers`: Items gaining views/impressions since the previous snapshot day, with optional `longTailOnly` (> 7 days old).
+  - `compare_groups`: Compare two keyword-matched groups of titles/Hooks across median/mean views, completion rate, share rate, and follow rate.
+  - `get_article_detail`: Single-item metrics, baseline comparisons, daily history, local note, URL, and optional local Markdown draft (WeChat) or full post text (X) (`includeContent: true`).
   - `save_article_note`: Persist or clear a local creator experiment note for a specific `articleSlug`.
-- **Resources (3)**: `c7s://wechat/overview`, `c7s://wechat/articles`, `c7s://wechat/movers`.
+- **Resources (4)**: `c7s://wechat/overview`, `c7s://wechat/articles`, `c7s://wechat/movers`, `c7s://x/overview`.
 - **Prompts (3)**: `morning-brief`, `topic-experiment`, `monthly-review`.
 
 ## Optional
