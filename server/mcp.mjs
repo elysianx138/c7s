@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // c7s Local-First MCP Server (Model Context Protocol over stdio, zero external dependencies).
-// Exposes 7 Tools, 3 Resources, and 3 Prompts backed by local WeChat Official Account analytics data.
+// Exposes 7 Tools, 4 Resources, and 3 Prompts backed by local WeChat Official Account & X (Twitter) analytics data.
 
 import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
@@ -176,6 +176,11 @@ function buildOverviewData(range = 'all', platform = 'wechat') {
             totalFollowers: data.audience.totalFollowers,
             following: data.audience.following || 0,
             isBlueVerified: Boolean(data.audience.isBlueVerified),
+            verifiedFollowers: Number(data.audience.verifiedFollowers || 0),
+            verifiedFollowerRatePct: data.audience.totalFollowers > 0 && data.audience.verifiedFollowers > 0
+              ? Number(((data.audience.verifiedFollowers / data.audience.totalFollowers) * 100).toFixed(1))
+              : null,
+            activeFollowers24h: Number(data.audience.activeFollowers24h || 0),
           }
         : null,
       deltas: data.deltas,

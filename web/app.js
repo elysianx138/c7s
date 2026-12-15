@@ -1446,7 +1446,11 @@ function renderScopedView() {
     const handle = data.audience?.handle || ''
     const verifiedTag = data.audience?.isBlueVerified ? ' · 蓝标' : ''
     const qParts = []
-    if (data.audience?.verifiedFollowers > 0) qParts.push(`蓝标粉 ${fmtNum(data.audience.verifiedFollowers)}`)
+    if (data.audience?.verifiedFollowers > 0) {
+      const vf = Number(data.audience.verifiedFollowers || 0)
+      const vfPct = totalFans > 0 ? ` (${((vf / totalFans) * 100).toFixed(1)}%)` : ''
+      qParts.push(`蓝标粉 ${fmtNum(vf)}${vfPct}`)
+    }
     if (data.audience?.activeFollowers24h > 0) qParts.push(`24h活粉 ${fmtNum(data.audience.activeFollowers24h)}`)
     const qStr = qParts.length ? ` · ${qParts.join(' · ')}` : ''
     $('#kpiFollowers').textContent = fmtNum(totalFans)
