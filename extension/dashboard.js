@@ -375,8 +375,10 @@ function renderRevenueChart(revenue) {
     <circle class="rev-col" data-idx="${i}" cx="${cxOf(i)}" cy="${yExp(Number(d.exposureCount || 0))}" r="4" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.8" />
   `).join('')
 
+  const step = daily.length > 10 ? 2 : 1
   const xLabels = daily.map((d, i) => {
-    if (daily.length > 10 && i % 2 === 1 && i !== daily.length - 1) return ''
+    const isLast = i === daily.length - 1
+    if (!isLast && (i % step !== 0 || (daily.length - 1 - i) < step)) return ''
     return `<text x="${cxOf(i)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="var(--text-muted)">${String(d.date || '').slice(5)}</text>`
   }).join('')
 
@@ -474,8 +476,10 @@ function renderWechatTrendChart(scoped) {
 
   const pts = series.map((d, i) => `${cxOf(i)},${yI(d.interactions)}`).join(' ')
   const dots = series.map((d, i) => `<circle class="wx-trend-col" data-idx="${i}" cx="${cxOf(i)}" cy="${yI(d.interactions)}" r="3.5" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.5" />`).join('')
+  const step = series.length > 8 ? 2 : 1
   const xLabels = series.map((d, i) => {
-    if (series.length > 8 && i % 2 === 1 && i !== series.length - 1) return ''
+    const isLast = i === series.length - 1
+    if (!isLast && (i % step !== 0 || (series.length - 1 - i) < step)) return ''
     return `<text x="${cxOf(i)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="var(--text-muted)">${String(d.date || '').slice(5)}</text>`
   }).join('')
 
