@@ -1,10 +1,10 @@
 {
   "name": "c7s",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "private": false,
   "type": "module",
   "license": "MIT",
-  "description": "c7s (Creator Analytics) — Local-first multi-platform creator analytics dashboard & browser sync extension. Built for the AI-agent era, pairing seamlessly with doocs/md.",
+  "description": "c7s (Creator Analytics) — Local-first browser extension & zero-dependency MCP server for WeChat Official Account analytics.",
   "repository": {
     "type": "git",
     "url": "https://github.com/elysianx138/c7s.git"
