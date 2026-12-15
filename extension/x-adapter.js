@@ -7,6 +7,93 @@ export const DEFAULT_QUERY_IDS = {
   UserOriginalsTimeline: 'Rf7jALCjMzGchW8lPvEIEw',
   UserTweetsAndReplies: 'aQXjvQsOTuExO1EsFvyIaQ',
   contentPageQuery: '87CtdocWBkLewlTm3bvYaA',
+  accountOverviewDailyQuery: 'sklI2pXJvdvnG7seZKtivg',
+}
+
+export const CONTENT_REQUESTED_METRICS = [
+  'Impressions',
+  'Likes',
+  'Engagements',
+  'Bookmark',
+  'Share',
+  'Follows',
+  'Replies',
+  'Retweets',
+  'ProfileVisits',
+  'DetailExpands',
+  'UrlClicks',
+  'HashtagClicks',
+  'PermalinkClicks',
+  'MediaViews',
+  'VideoViews',
+]
+
+export function buildContentQueryVariables(now = new Date(), days = 90) {
+  const end = new Date(now)
+  const start = new Date(end.getTime() - Math.max(1, days - 1) * 86400_000)
+  return {
+    from_time: `${start.toISOString().slice(0, 10)}T00:00:00.000Z`,
+    to_time: `${end.toISOString().slice(0, 10)}T23:59:59.999Z`,
+    max_results: 1000,
+    query_page_size: 100,
+    requested_metrics: CONTENT_REQUESTED_METRICS,
+  }
+}
+
+export function buildOverviewQueryVariables(now = new Date(), days = 7) {
+  const end = new Date(now)
+  const curFrom = new Date(end.getTime() - Math.max(1, days - 1) * 86400_000)
+  const prevTo = new Date(curFrom.getTime() - 86400_000)
+  const prevFrom = new Date(prevTo.getTime() - Math.max(1, days - 1) * 86400_000)
+  const ymd = d => d.toISOString().slice(0, 10)
+  return {
+    include_previous: true,
+    current_from: ymd(curFrom),
+    current_from_iso: `${ymd(curFrom)}T00:00:00.000Z`,
+    current_to: ymd(end),
+    current_to_iso: `${ymd(end)}T23:59:59.999Z`,
+    prev_from: ymd(prevFrom),
+    prev_from_iso: `${ymd(prevFrom)}T00:00:00.000Z`,
+    prev_to: ymd(prevTo),
+    prev_to_iso: `${ymd(prevTo)}T23:59:59.999Z`,
+    backfill_from: ymd(prevFrom),
+    backfill_to: ymd(end),
+    show_realtime_active_followers: true,
+    show_verified_followers: true,
+  }
+}
+
+export function parseAccountOverviewMetrics(json) {
+  let verifiedFollowers = 0
+  let activeFollowers24h = 0
+  if (!json || typeof json !== 'object') return { verifiedFollowers, activeFollowers24h }
+
+  const stack = [json]
+  const visited = new Set()
+  while (stack.length > 0) {
+    const node = stack.pop()
+    if (!node || typeof node !== 'object' || visited.has(node)) continue
+    visited.add(node)
+    if (Array.isArray(node)) {
+      for (const el of node) stack.push(el)
+      continue
+    }
+    for (const [k, v] of Object.entries(node)) {
+      if (typeof v === 'number' || (typeof v === 'string' && /^\d+$/.test(v))) {
+        const n = toNonNegInt(v)
+        if (/^verified_follower(?:s|_count|s_count)?$/i.test(k) && n > verifiedFollowers) {
+          verifiedFollowers = n
+        }
+        if (/^(?:realtime_)?active_follower(?:s|_count|s_count)?$/i.test(k) && n > activeFollowers24h) {
+          activeFollowers24h = n
+        }
+      }
+      else if (v && typeof v === 'object') {
+        stack.push(v)
+      }
+    }
+  }
+  return { verifiedFollowers, activeFollowers24h }
 }
 
 const DEFAULT_FEATURES = {
@@ -525,9 +612,16 @@ export async function syncX(source = 'extension', { maxPages = 10, hubUrl = 'htt
 
   // Layer B: best-effort author analytics batch endpoint (unlocked on verified/analytics-enabled accounts)
   let analyticsMap = new Map()
-  if (authorProfile?.isBlueVerified) {
+  let overviewFollowerQuality = { verifiedFollowers: 0, activeFollowers24h: 0 }
+  if (authorProfile?.isBlueVerified !== false) {
     try {
-      const analyticsRes = await fetchGraphqlWithRefresh('contentPageQuery', {}, null, ct0, queryIds)
+      const analyticsRes = await fetchGraphqlWithRefresh(
+        'contentPageQuery',
+        buildContentQueryVariables(),
+        null,
+        ct0,
+        queryIds,
+      )
       if (analyticsRes?.ok) {
         const analyticsJson = await analyticsRes.json().catch(() => null)
         if (analyticsJson) {
@@ -536,6 +630,25 @@ export async function syncX(source = 'extension', { maxPages = 10, hubUrl = 'htt
       }
     }
     catch {}
+
+    if (authorProfile?.isBlueVerified) {
+      try {
+        const ovRes = await fetchGraphqlWithRefresh(
+          'accountOverviewDailyQuery',
+          buildOverviewQueryVariables(),
+          null,
+          ct0,
+          queryIds,
+        )
+        if (ovRes?.ok) {
+          const ovJson = await ovRes.json().catch(() => null)
+          if (ovJson) {
+            overviewFollowerQuality = parseAccountOverviewMetrics(ovJson)
+          }
+        }
+      }
+      catch {}
+    }
   }
 
   const items = mergeTimelineAndAnalytics([...timelineMap.values()], analyticsMap, authorProfile?.screenName || '')
@@ -552,6 +665,8 @@ export async function syncX(source = 'extension', { maxPages = 10, hubUrl = 'htt
         following: authorProfile.followingCount,
         isBlueVerified: authorProfile.isBlueVerified,
         totalPosts: authorProfile.statusesCount,
+        verifiedFollowers: overviewFollowerQuality.verifiedFollowers,
+        activeFollowers24h: overviewFollowerQuality.activeFollowers24h,
         netGain30d: 0,
         genders: [],
         ages: [],

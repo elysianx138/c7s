@@ -11,6 +11,7 @@ const state = {
   sortBy: 'views',
   sortDir: 'desc',
   insightTab: localStorage.getItem('c7s-insight-tab') || 'demo', // 'demo' | 'region' | 'radar'
+  trendTab: localStorage.getItem('c7s-trend-tab') || 'auto', // 'auto' | 'revenue' | 'views'
   rankTab: 'top', // 'top' | 'movers'
   privacy: localStorage.getItem('c7s-privacy') === 'on',
   expandedSlug: null,
@@ -390,6 +391,141 @@ function renderRevenueChart(revenue) {
     })
     el.addEventListener('mouseleave', hideTooltip)
   })
+}
+
+// 2a. WeChat Reading & Interaction Trend by Publish Date (renders inside #revenueChart when trendTab === 'views')
+function renderWechatTrendChart(scoped) {
+  const box = $('#revenueChart')
+  const badge = $('#revenueBadge')
+  const meta = $('#revenueMeta')
+  const titleEl = $('#revenueCardTitle')
+
+  const dayMap = new Map()
+  for (const a of scoped || []) {
+    const day = getArticlePublishedAt(a)
+    if (!day || Number(a.totals?.views || 0) <= 0) continue
+    const prev = dayMap.get(day) || { date: day, views: 0, interactions: 0, count: 0 }
+    prev.views += Number(a.totals.views || 0)
+    prev.interactions += Number(a.interactions || 0)
+    prev.count += 1
+    dayMap.set(day, prev)
+  }
+  const series = [...dayMap.values()].sort((a, b) => a.date.localeCompare(b.date)).slice(-14)
+  const totalV = series.reduce((s, d) => s + d.views, 0)
+
+  if (titleEl) titleEl.textContent = '文章阅读与互动趋势'
+  if (badge) {
+    badge.textContent = `${fmtNum(totalV)} 阅读`
+    badge.className = 'badge badge-wechat'
+  }
+  if (meta) {
+    meta.textContent = series.length > 0
+      ? `按文章发布日统计（最近 ${series.length} 个发文日 · 柱状阅读 / 折线互动）`
+      : '当前时间范围内暂无有阅读数据的发布日'
+  }
+
+  if (series.length === 0) {
+    box.innerHTML = '<div class="empty-state" style="padding:28px 12px">当前时间范围内暂无可读文章趋势</div>'
+    return
+  }
+
+  const W = 440
+  const H = 250
+  const pad = { top: 26, right: 42, bottom: 34, left: 48 }
+  const innerW = W - pad.left - pad.right
+  const innerH = H - pad.top - pad.bottom
+
+  const maxV = Math.max(...series.map(d => d.views), 10)
+  const maxI = Math.max(...series.map(d => d.interactions), 1)
+  const slotW = innerW / Math.max(series.length, 1)
+  const barW = Math.min(34, Math.max(8, slotW * 0.46))
+
+  const cxOf = i => pad.left + slotW * i + slotW / 2
+  const yV = v => pad.top + innerH - (v / maxV) * innerH
+  const yI = n => pad.top + innerH - (n / maxI) * innerH
+
+  const gridLines = [0, 0.5, 1].map((f) => {
+    const v = maxV * f
+    const n = maxI * f
+    const y = yV(v)
+    return `
+      <line x1="${pad.left}" y1="${y}" x2="${W - pad.right}" y2="${y}" stroke="var(--border)" stroke-dasharray="2 3" opacity="0.7" />
+      <text x="${pad.left - 8}" y="${y + 4}" text-anchor="end" font-size="11" fill="var(--text-muted)">${fmtNum(Math.round(v))}</text>
+      <text x="${W - pad.right + 8}" y="${y + 4}" text-anchor="start" font-size="11" fill="var(--text-muted)">${fmtNum(Math.round(n))}</text>
+    `
+  }).join('')
+
+  const bars = series.map((d, i) => {
+    const cx = cxOf(i)
+    const y = yV(d.views)
+    const bh = pad.top + innerH - y
+    return `<rect class="wx-trend-col" data-idx="${i}" x="${cx - barW / 2}" y="${y}" width="${barW}" height="${Math.max(2, bh)}" rx="3" fill="var(--primary)" opacity="0.86" />`
+  }).join('')
+
+  const pts = series.map((d, i) => `${cxOf(i)},${yI(d.interactions)}`).join(' ')
+  const dots = series.map((d, i) => `<circle class="wx-trend-col" data-idx="${i}" cx="${cxOf(i)}" cy="${yI(d.interactions)}" r="3.5" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.5" />`).join('')
+  const xLabels = series.map((d, i) => {
+    if (series.length > 8 && i % 2 === 1 && i !== series.length - 1) return ''
+    return `<text x="${cxOf(i)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="var(--text-muted)">${String(d.date || '').slice(5)}</text>`
+  }).join('')
+
+  box.innerHTML = `
+    <svg viewBox="0 0 ${W} ${H}">
+      ${gridLines}
+      ${bars}
+      ${series.length > 1 ? `<polyline points="${pts}" fill="none" stroke="var(--amber)" stroke-width="2" stroke-linejoin="round" />` : ''}
+      ${dots}
+      ${xLabels}
+    </svg>
+  `
+
+  box.querySelectorAll('.wx-trend-col').forEach((el) => {
+    el.addEventListener('mousemove', (evt) => {
+      const d = series[Number(el.dataset.idx)]
+      showTooltip(evt, `<strong>${escapeHtml(d.date)}</strong>（发文 ${d.count} 篇）<br/>阅读：${fmtNum(d.views)} · 互动：${fmtNum(d.interactions)}`)
+    })
+    el.addEventListener('mouseleave', hideTooltip)
+  })
+}
+
+function resolveWechatTrendTab(revenue) {
+  if (state.trendTab === 'revenue' || state.trendTab === 'views') return state.trendTab
+  return revenue?.enabled ? 'revenue' : 'views'
+}
+
+function renderWechatRightCard(scoped, revenue) {
+  const activeTab = resolveWechatTrendTab(revenue)
+  const isRev = activeTab === 'revenue'
+
+  $('#trendTabs')?.querySelectorAll('.mini-tab').forEach(el => el.classList.toggle('active', el.dataset.trend === activeTab))
+  $('#revenueBadge')?.classList.toggle('sensitive', isRev)
+  $('#revenueChart')?.classList.toggle('sensitive', isRev)
+
+  if (isRev) {
+    $('#revenueCardTitle').textContent = '流量主收益与曝光（近 30 日）'
+    const badge = $('#revenueBadge')
+    const meta = $('#revenueMeta')
+    if (revenue) {
+      badge.textContent = `¥${Number(revenue.total30d || 0).toFixed(2)}`
+      badge.className = `badge ${revenue.enabled ? 'badge-wechat' : 'badge-muted'} sensitive`
+      const parts = []
+      if (revenue.exposureCount > 0) parts.push(`曝光 ${fmtNum(revenue.exposureCount)}`)
+      if (revenue.clickCount > 0 || revenue.exposureCount > 0) parts.push(`点击 ${fmtNum(revenue.clickCount || 0)}`)
+      if (revenue.ecpm > 0) parts.push(`eCPM ¥${Number(revenue.ecpm).toFixed(2)}`)
+      meta.textContent = parts.length > 0
+        ? `微信流量主 · ${parts.join(' · ')}`
+        : (revenue.note || '按平台原生流量主接口拉取')
+    }
+    else {
+      badge.textContent = '¥0.00'
+      badge.className = 'badge badge-muted sensitive'
+      meta.textContent = '按平台原生流量主接口拉取'
+    }
+    renderRevenueChart(revenue)
+    return
+  }
+
+  renderWechatTrendChart(scoped)
 }
 
 // 2b. X Engagement & Conversion Breakdown (renders inside #revenueChart when platform === 'x')
@@ -1128,6 +1264,7 @@ function applyPlatformChrome() {
   $('#mainDashboard')?.classList.toggle('hidden', isOverview)
   $('#rangeTabs')?.classList.toggle('hidden', isOverview)
   $('#postTypeFilter')?.classList.toggle('hidden', !isX)
+  $('#trendTabs')?.classList.toggle('hidden', isX)
 
   const linkEl = $('#btnPlatformLink')
   if (linkEl) {
@@ -1136,6 +1273,15 @@ function applyPlatformChrome() {
   }
 
   if (isOverview) return
+
+  // Privacy blur strictly targets sensitive monetary/follower figures (never X public engagement)
+  $('#kpiRevenueValue')?.classList.toggle('sensitive', !isX)
+  $('#kpiRevenueSub')?.classList.toggle('sensitive', !isX)
+  $('#kpiRevDelta')?.classList.toggle('sensitive', !isX)
+  if (isX) {
+    $('#revenueBadge')?.classList.remove('sensitive')
+    $('#revenueChart')?.classList.remove('sensitive')
+  }
 
   // Polymorphic labels between WeChat and X
   $('#kpiLabelViews').textContent = isX ? '总曝光量' : '总阅读量'
@@ -1301,9 +1447,13 @@ function renderScopedView() {
     const following = Number(data.audience?.following || 0)
     const handle = data.audience?.handle || ''
     const verifiedTag = data.audience?.isBlueVerified ? ' · 蓝标' : ''
+    const qParts = []
+    if (data.audience?.verifiedFollowers > 0) qParts.push(`蓝标粉 ${fmtNum(data.audience.verifiedFollowers)}`)
+    if (data.audience?.activeFollowers24h > 0) qParts.push(`24h活粉 ${fmtNum(data.audience.activeFollowers24h)}`)
+    const qStr = qParts.length ? ` · ${qParts.join(' · ')}` : ''
     $('#kpiFollowers').textContent = fmtNum(totalFans)
     $('#kpiFollowersSub').textContent = handle
-      ? `${handle} · 关注 ${fmtNum(following)}${verifiedTag}`
+      ? `${handle} · 关注 ${fmtNum(following)}${verifiedTag}${qStr}`
       : '同步 𝕏 账号后自动展示'
 
     const hasDeep = totalExpands > 0 || totalVisits > 0 || totalClicks > 0 || totalFollows > 0
@@ -1434,6 +1584,7 @@ function renderScopedView() {
   }
 
   renderQuadrantChart(scoped)
+  renderWechatRightCard(scoped, data.revenue)
   renderBarChart(scoped)
   renderMoversList(deltas, data.articles)
   renderTable(scoped)
@@ -1501,6 +1652,14 @@ $('#platformTabs')?.addEventListener('click', (e) => {
 $('#postTypeFilter')?.addEventListener('change', (e) => {
   state.postType = e.target.value || 'all'
   renderScopedView()
+})
+
+$('#trendTabs')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.mini-tab')
+  if (!btn || state.platform !== 'wechat') return
+  state.trendTab = btn.dataset.trend === 'views' ? 'views' : 'revenue'
+  localStorage.setItem('c7s-trend-tab', state.trendTab)
+  renderWechatRightCard(state.scopedArticles, state.data?.revenue)
 })
 
 // Events

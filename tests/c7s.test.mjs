@@ -7,8 +7,11 @@ import { after, describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { AnalyticsStore } from '../server/store.mjs'
 import {
+  CONTENT_REQUESTED_METRICS,
+  buildContentQueryVariables,
   extractQueryIdsFromBundle,
   mergeTimelineAndAnalytics,
+  parseAccountOverviewMetrics,
   parseContentAnalyticsPage,
   parseTimelineTweets,
   parseTwidUserId,
@@ -420,6 +423,18 @@ describe('6. X Adapter Parsers & Multi-Platform Unified Store', () => {
     })
     assert.equal(legacy.followersCount, 420)
     assert.equal(legacy.statusesCount, 88)
+
+    const vars = buildContentQueryVariables(new Date('2026-12-15T12:00:00.000Z'), 7)
+    assert.equal(vars.from_time, '2026-12-09T00:00:00.000Z')
+    assert.equal(vars.to_time, '2026-12-15T23:59:59.999Z')
+    assert.equal(vars.max_results, 1000)
+    assert.equal(vars.requested_metrics.length, 15)
+    assert.equal(vars.requested_metrics, CONTENT_REQUESTED_METRICS)
+
+    assert.deepEqual(
+      parseAccountOverviewMetrics({ data: { viewer: { verified_followers: 34, realtime_active_followers: 55 } } }),
+      { verifiedFollowers: 34, activeFollowers24h: 55 },
+    )
   })
 
   it('parses UserOriginalsTimeline tweets, classifies postTypes, skips retweets, and merges contentPageQuery', () => {

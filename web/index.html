@@ -140,7 +140,13 @@
             <h2 class="card-title" id="revenueCardTitle">流量主收益与曝光（近 30 日）</h2>
             <p class="card-desc" id="revenueMeta">按平台原生流量主接口拉取</p>
           </div>
-          <span class="badge badge-muted sensitive" id="revenueBadge">¥0.00</span>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <div class="mini-tabs" id="trendTabs">
+              <button class="mini-tab active" data-trend="revenue">收益与曝光</button>
+              <button class="mini-tab" data-trend="views">阅读趋势</button>
+            </div>
+            <span class="badge badge-muted sensitive" id="revenueBadge">¥0.00</span>
+          </div>
         </div>
         <div class="chart-box sensitive" id="revenueChart"></div>
       </article>

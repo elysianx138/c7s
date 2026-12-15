@@ -201,6 +201,8 @@ export class AnalyticsStore {
       if (payload.audience.following !== undefined) aud.following = toNumber(payload.audience.following)
       if (payload.audience.isBlueVerified !== undefined) aud.isBlueVerified = Boolean(payload.audience.isBlueVerified)
       if (payload.audience.totalPosts !== undefined) aud.totalPosts = toNumber(payload.audience.totalPosts)
+      if (payload.audience.verifiedFollowers !== undefined) aud.verifiedFollowers = toNumber(payload.audience.verifiedFollowers)
+      if (payload.audience.activeFollowers24h !== undefined) aud.activeFollowers24h = toNumber(payload.audience.activeFollowers24h)
       db.audienceByPlatform[platform] = aud
     }
 

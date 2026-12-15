@@ -120,6 +120,8 @@ export async function ingestLocalPayload(payload) {
     if (payload.audience.following !== undefined) aud.following = toNumber(payload.audience.following)
     if (payload.audience.isBlueVerified !== undefined) aud.isBlueVerified = Boolean(payload.audience.isBlueVerified)
     if (payload.audience.totalPosts !== undefined) aud.totalPosts = toNumber(payload.audience.totalPosts)
+    if (payload.audience.verifiedFollowers !== undefined) aud.verifiedFollowers = toNumber(payload.audience.verifiedFollowers)
+    if (payload.audience.activeFollowers24h !== undefined) aud.activeFollowers24h = toNumber(payload.audience.activeFollowers24h)
     db.audienceByPlatform[platform] = aud
   }
 
@@ -490,6 +492,35 @@ export async function getLocalDashboardSummary({ platform = 'wechat' } = {}) {
   if (audience && audience.netGain30d && kpi.totalFollowers === 0) kpi.totalFollowers = audience.netGain30d
   if (revenue && revenue.total30d && kpi.totalRevenue === 0) kpi.totalRevenue = Number(revenue.total30d.toFixed(2))
 
+  const dayBucket = new Map()
+  for (const snap of filteredSnaps) {
+    const day = String(snap.capturedAt || '').slice(0, 10)
+    if (!day) continue
+    if (!dayBucket.has(day)) dayBucket.set(day, new Map())
+    const normSlug = snap.platform === 'wechat' && /^ext:wechat:\d+_1$/.test(snap.articleSlug)
+      ? snap.articleSlug.slice(0, -2)
+      : snap.articleSlug
+    const key = `${normSlug}::${snap.platform}`
+    const prev = dayBucket.get(day).get(key)
+    if (!prev || snap.capturedAt >= prev.capturedAt) {
+      dayBucket.get(day).set(key, snap)
+    }
+  }
+  const trend = [...dayBucket.entries()]
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(-14)
+    .map(([date, snapMap]) => {
+      let views = 0
+      let interactions = 0
+      let shares = 0
+      for (const s of snapMap.values()) {
+        views += Number(s.metrics?.views || 0)
+        shares += Number(s.metrics?.shares || 0)
+        interactions += calcInteractions(s.platform, s.metrics)
+      }
+      return { date, views, interactions, shares }
+    })
+
   const revDaily = Array.isArray(revenue?.daily) ? revenue.daily : []
   const latestRevDay = revDaily.length > 0 ? revDaily[revDaily.length - 1] : null
   const deltas = {
@@ -508,6 +539,7 @@ export async function getLocalDashboardSummary({ platform = 'wechat' } = {}) {
     hasDemoData: db.snapshots.some(s => s.source === 'demo'),
     kpi,
     deltas,
+    trend,
     radar,
     audience,
     revenue,
