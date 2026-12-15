@@ -48,10 +48,41 @@ function mean(nums) {
   return nums.length ? nums.reduce((a, b) => a + b, 0) / nums.length : 0
 }
 
-function fmtArticleRow(a, avgViews = 0) {
+function normPlatform(p) {
+  return p === 'x' ? 'x' : 'wechat'
+}
+
+function fmtArticleRow(a, avgViews = 0, platform = 'wechat') {
   const views = Number(a.totals?.views || 0)
   const shares = Number(a.totals?.shares || 0)
   const followers = Number(a.totals?.followers || 0)
+  if (platform === 'x') {
+    const bookmarks = Number(a.totals?.bookmarks || 0)
+    return {
+      slug: a.slug,
+      title: a.title,
+      postType: a.postType || 'original',
+      hasMedia: Boolean(a.hasMedia),
+      hasLink: Boolean(a.hasLink),
+      publishedAt: getPublishedAt(a) || null,
+      impressions: views,
+      impressionsVsMeanRatio: avgViews > 0 ? Number((views / avgViews).toFixed(2)) : null,
+      impressionsDelta: Number(a.viewsDelta || 0),
+      bookmarks,
+      bookmarkRatePct: views > 0 ? Number(((bookmarks / views) * 100).toFixed(2)) : null,
+      likes: Number(a.totals?.likes || 0),
+      replies: Number(a.totals?.comments || 0),
+      reposts: Number(a.totals?.reposts || 0),
+      quotes: Number(a.totals?.quotes || 0),
+      shares,
+      detailExpands: Number(a.totals?.detailExpands || 0),
+      profileVisits: Number(a.totals?.profileVisits || 0),
+      urlClicks: Number(a.totals?.urlClicks || 0),
+      follows: followers,
+      interactionRatePct: views > 0 ? Number((a.interactionRate * 100).toFixed(2)) : null,
+      note: a.note || '',
+    }
+  }
   return {
     slug: a.slug,
     title: a.title,
@@ -95,15 +126,64 @@ function readLocalArticleMarkdown(slug, maxChars = 4000) {
   }
 }
 
-function buildOverviewData(range = 'all') {
-  const data = store.getDashboardSummary({ platform: 'wechat' })
+function buildOverviewData(range = 'all', platform = 'wechat') {
+  const targetPlatform = normPlatform(platform)
+  const data = store.getDashboardSummary({ platform: targetPlatform })
   const scoped = filterByRange(data.articles, range)
   const withViews = scoped.filter(a => a.totals.views > 0)
-  const withComp = scoped.filter(a => a.totals.completionRate > 0)
   const totalViews = scoped.reduce((s, a) => s + a.totals.views, 0)
   const totalInter = scoped.reduce((s, a) => s + a.interactions, 0)
   const totalShares = scoped.reduce((s, a) => s + a.totals.shares, 0)
   const scopedFollowers = scoped.reduce((s, a) => s + a.totals.followers, 0)
+
+  if (targetPlatform === 'x') {
+    const totalBookmarks = scoped.reduce((s, a) => s + Number(a.totals.bookmarks || 0), 0)
+    const totalReplies = scoped.reduce((s, a) => s + Number(a.totals.comments || 0), 0)
+    const totalDetailExpands = scoped.reduce((s, a) => s + Number(a.totals.detailExpands || 0), 0)
+    const totalProfileVisits = scoped.reduce((s, a) => s + Number(a.totals.profileVisits || 0), 0)
+    const totalUrlClicks = scoped.reduce((s, a) => s + Number(a.totals.urlClicks || 0), 0)
+    const postTypeBreakdown = {}
+    for (const a of scoped) {
+      const pt = a.postType || 'original'
+      postTypeBreakdown[pt] = (postTypeBreakdown[pt] || 0) + 1
+    }
+    return {
+      platform: 'x',
+      updatedAt: data.updatedAt,
+      range,
+      scopedPostMetrics: {
+        totalPosts: scoped.length,
+        postsWithImpressions: withViews.length,
+        totalImpressions: totalViews,
+        meanImpressions: Math.round(mean(withViews.map(a => a.totals.views))),
+        medianImpressions: Math.round(median(withViews.map(a => a.totals.views))),
+        totalBookmarks,
+        avgBookmarkRatePct: totalViews > 0 ? Number(((totalBookmarks / totalViews) * 100).toFixed(2)) : 0,
+        totalInteractions: totalInter,
+        totalReplies,
+        totalShares,
+        totalDetailExpands,
+        totalProfileVisits,
+        totalUrlClicks,
+        scopedFollows: scopedFollowers,
+        hasAnalyticsMetrics: totalDetailExpands > 0 || totalProfileVisits > 0 || totalUrlClicks > 0,
+        postTypeBreakdown,
+      },
+      accountAudience: data.audience
+        ? {
+            capturedAt: data.audience.capturedAt,
+            handle: data.audience.handle || '',
+            totalFollowers: data.audience.totalFollowers,
+            following: data.audience.following || 0,
+            isBlueVerified: Boolean(data.audience.isBlueVerified),
+          }
+        : null,
+      deltas: data.deltas,
+      radar: data.radar,
+    }
+  }
+
+  const withComp = scoped.filter(a => a.totals.completionRate > 0)
 
   return {
     updatedAt: data.updatedAt,
@@ -173,30 +253,33 @@ function buildGroupStats(list) {
 const TOOLS = [
   {
     name: 'get_account_overview',
-    description: 'Get WeChat Official Account overview: scoped KPIs (views, interactions, completion rate, median/mean views), 30-day publisher ad revenue (CNY, impressions, eCPM, daily series), audience persona (followers, 30d net gain, gender/age/province), and cross-day deltas.',
+    description: 'Get account overview for WeChat Official Account (KPIs, 30-day revenue, persona, deltas) or X/Twitter (impressions, bookmarks, replies, detail expands, profile visits, URL clicks, followers, deltas).',
     inputSchema: {
       type: 'object',
       properties: {
-        range: { type: 'string', enum: ['all', '30d', '7d'], description: 'Article publishing date window (default: all)' },
+        platform: { type: 'string', enum: ['wechat', 'x'], description: 'Target platform (default: wechat)' },
+        range: { type: 'string', enum: ['all', '30d', '7d'], description: 'Publishing date window (default: all)' },
       },
     },
   },
   {
     name: 'list_articles',
-    description: 'List and filter WeChat articles with views, likes, shares, followers, completionRatePct, interactionRatePct, shareRatePct, viewsVsMeanRatio, and creator local notes.',
+    description: 'List and filter WeChat articles or X posts with platform-native metrics (views/impressions, completionRatePct, bookmarks, detailExpands, interactionRatePct, baseline ratios, and local notes).',
     inputSchema: {
       type: 'object',
       properties: {
+        platform: { type: 'string', enum: ['wechat', 'x'], description: 'Target platform (default: wechat)' },
         range: { type: 'string', enum: ['all', '30d', '7d'], description: 'Publishing date window (default: all)' },
+        postType: { type: 'string', enum: ['original', 'thread', 'quote', 'reply'], description: 'Filter X posts by postType (only applies when platform=x)' },
         sortBy: {
           type: 'string',
-          enum: ['views', 'completionRate', 'interactionRate', 'shareRate', 'followRate', 'publishedAt', 'likes', 'shares', 'followers'],
+          enum: ['views', 'completionRate', 'interactionRate', 'shareRate', 'followRate', 'publishedAt', 'likes', 'shares', 'followers', 'bookmarks', 'detailExpands'],
           description: 'Sort metric (default: views)',
         },
         order: { type: 'string', enum: ['desc', 'asc'], description: 'Sort order (default: desc)' },
-        keyword: { type: 'string', description: 'Filter by title substring (case-insensitive)' },
-        minViews: { type: 'number', description: 'Minimum views threshold' },
-        minCompletionRatePct: { type: 'number', description: 'Minimum completion rate in percent (0-100)' },
+        keyword: { type: 'string', description: 'Filter by title/Hook substring (case-insensitive)' },
+        minViews: { type: 'number', description: 'Minimum views/impressions threshold' },
+        minCompletionRatePct: { type: 'number', description: 'Minimum completion rate in percent (0-100, WeChat)' },
         hideZero: { type: 'boolean', description: 'Exclude 0-view drafts/old records (default: true)' },
         limit: { type: 'number', description: 'Max items to return (default: 25, max: 100)' },
       },
@@ -204,31 +287,34 @@ const TOOLS = [
   },
   {
     name: 'get_quadrant_breakdown',
-    description: 'Split all tracked articles into 4 objective quadrants based on median views and mean completion rate: high_views_high_completion, low_views_high_completion, high_views_low_completion, low_views_low_completion.',
+    description: 'Split tracked items into 4 objective quadrants: for WeChat (median views × mean completion rate); for X (median impressions × mean bookmark rate or interaction rate).',
     inputSchema: {
       type: 'object',
       properties: {
+        platform: { type: 'string', enum: ['wechat', 'x'], description: 'Target platform (default: wechat)' },
         range: { type: 'string', enum: ['all', '30d', '7d'], description: 'Publishing date window (default: all)' },
       },
     },
   },
   {
     name: 'get_recent_movers',
-    description: 'Get articles with positive view growth since the last cross-day snapshot, highlighting long-tail articles (published > 7 days ago that are still gaining views).',
+    description: 'Get articles/posts with positive view/impression growth since the last cross-day snapshot, highlighting long-tail items (published > 7 days ago).',
     inputSchema: {
       type: 'object',
       properties: {
-        longTailOnly: { type: 'boolean', description: 'Return only articles published > 7 days ago (default: false)' },
+        platform: { type: 'string', enum: ['wechat', 'x'], description: 'Target platform (default: wechat)' },
+        longTailOnly: { type: 'boolean', description: 'Return only items published > 7 days ago (default: false)' },
         limit: { type: 'number', description: 'Max items to return (default: 10)' },
       },
     },
   },
   {
     name: 'compare_groups',
-    description: 'Run an objective A/B traffic experiment comparison between two keyword-matched groups of articles (e.g., comparing title keyword "高智商" vs "职场" on median views, completion rate, share rate, and follow rate).',
+    description: 'Run an objective A/B traffic experiment comparison between two keyword-matched groups of titles/Hooks.',
     inputSchema: {
       type: 'object',
       properties: {
+        platform: { type: 'string', enum: ['wechat', 'x'], description: 'Target platform (default: wechat)' },
         groupAName: { type: 'string', description: 'Label for Group A' },
         groupAKeywords: { type: 'array', items: { type: 'string' }, description: 'Title keywords matching Group A (OR logic)' },
         groupBName: { type: 'string', description: 'Label for Group B' },
@@ -240,12 +326,13 @@ const TOOLS = [
   },
   {
     name: 'get_article_detail',
-    description: 'Get deep analytics for a single article by slug or title keyword: full metrics, comparison vs account baseline, daily snapshot history, local creator note, URL, and optionally local Markdown draft content if bound.',
+    description: 'Get deep analytics for a single WeChat article or X post by slug or title/Hook keyword: full metrics, comparison vs account baseline, daily snapshot history, local creator note, URL, and optionally local Markdown draft / full X text.',
     inputSchema: {
       type: 'object',
       properties: {
-        query: { type: 'string', description: 'Article slug or title substring' },
-        includeContent: { type: 'boolean', description: 'Include local Markdown content if bound to articles/ directory (default: false)' },
+        platform: { type: 'string', enum: ['wechat', 'x'], description: 'Target platform (default: wechat)' },
+        query: { type: 'string', description: 'Article/post slug or title/Hook substring' },
+        includeContent: { type: 'boolean', description: 'Include local Markdown content (WeChat) or fullText (X) (default: false)' },
         maxContentChars: { type: 'number', description: 'Max characters of local Markdown to return (default: 3000)' },
       },
       required: ['query'],
@@ -284,6 +371,12 @@ const RESOURCES = [
     description: 'Articles gaining views since the previous snapshot day, highlighting long-tail articles (> 7 days old).',
     mimeType: 'application/json',
   },
+  {
+    uri: 'c7s://x/overview',
+    name: 'X (Twitter) Account Overview',
+    description: 'Real-time local overview of X impressions, bookmarks, replies, engagement, author analytics, and cross-day deltas.',
+    mimeType: 'application/json',
+  },
 ]
 
 const PROMPTS = [
@@ -307,15 +400,18 @@ const PROMPTS = [
 ]
 
 function executeTool(name, args = {}) {
+  const platform = normPlatform(args.platform)
+
   if (name === 'get_account_overview') {
-    return buildOverviewData(args.range || 'all')
+    return buildOverviewData(args.range || 'all', platform)
   }
 
   if (name === 'list_articles') {
-    const data = store.getDashboardSummary({ platform: 'wechat' })
+    const data = store.getDashboardSummary({ platform })
     const scoped = filterByRange(data.articles, args.range || 'all')
     const hideZero = args.hideZero !== false
     const kw = String(args.keyword || '').trim().toLowerCase()
+    const postTypeFilter = platform === 'x' && args.postType ? String(args.postType) : ''
     const minViews = Number(args.minViews || 0)
     const minComp = Number(args.minCompletionRatePct || 0) / 100
     const sortBy = args.sortBy || 'views'
@@ -327,7 +423,8 @@ function executeTool(name, args = {}) {
 
     const filtered = scoped.filter((a) => {
       if (hideZero && a.totals.views <= 0) return false
-      if (kw && !a.title.toLowerCase().includes(kw)) return false
+      if (postTypeFilter && (a.postType || 'original') !== postTypeFilter) return false
+      if (kw && !a.title.toLowerCase().includes(kw) && !String(a.fullText || '').toLowerCase().includes(kw)) return false
       if (minViews > 0 && a.totals.views < minViews) return false
       if (minComp > 0 && a.totals.completionRate < minComp) return false
       return true
@@ -349,16 +446,59 @@ function executeTool(name, args = {}) {
     })
 
     return {
+      platform,
       totalMatched: filtered.length,
       returned: Math.min(limit, filtered.length),
       baselineMeanViews: Math.round(avgViews),
-      articles: filtered.slice(0, limit).map(a => fmtArticleRow(a, avgViews)),
+      articles: filtered.slice(0, limit).map(a => fmtArticleRow(a, avgViews, platform)),
     }
   }
 
   if (name === 'get_quadrant_breakdown') {
-    const data = store.getDashboardSummary({ platform: 'wechat' })
+    const data = store.getDashboardSummary({ platform })
     const scoped = filterByRange(data.articles, args.range || 'all')
+
+    if (platform === 'x') {
+      const pts = scoped.filter(a => a.totals.views > 0)
+      const hasBm = pts.some(a => Number(a.totals.bookmarks || 0) > 0)
+      const rateOf = a => (hasBm ? (a.totals.bookmarks || 0) / a.totals.views : a.interactionRate)
+      const medViews = median(pts.map(a => a.totals.views))
+      const avgRate = mean(pts.map(rateOf))
+      const avgViews = mean(pts.map(a => a.totals.views))
+      const quadrants = {
+        high_impressions_high_rate: [],
+        low_impressions_high_rate: [],
+        high_impressions_low_rate: [],
+        low_impressions_low_rate: [],
+      }
+      for (const a of pts) {
+        const highV = a.totals.views >= medViews
+        const highR = rateOf(a) >= avgRate
+        const row = fmtArticleRow(a, avgViews, 'x')
+        if (highV && highR) quadrants.high_impressions_high_rate.push(row)
+        else if (!highV && highR) quadrants.low_impressions_high_rate.push(row)
+        else if (highV && !highR) quadrants.high_impressions_low_rate.push(row)
+        else quadrants.low_impressions_low_rate.push(row)
+      }
+      return {
+        platform: 'x',
+        range: args.range || 'all',
+        rateMetric: hasBm ? 'bookmarkRate' : 'interactionRate',
+        sampleSize: pts.length,
+        thresholds: {
+          medianImpressions: Math.round(medViews),
+          meanRatePct: Number((avgRate * 100).toFixed(2)),
+        },
+        counts: {
+          high_impressions_high_rate: quadrants.high_impressions_high_rate.length,
+          low_impressions_high_rate: quadrants.low_impressions_high_rate.length,
+          high_impressions_low_rate: quadrants.high_impressions_low_rate.length,
+          low_impressions_low_rate: quadrants.low_impressions_low_rate.length,
+        },
+        quadrants,
+      }
+    }
+
     const pts = scoped.filter(a => a.totals.views > 0 && a.totals.completionRate > 0)
     const medViews = median(pts.map(a => a.totals.views))
     const avgComp = mean(pts.map(a => a.totals.completionRate))
@@ -373,7 +513,7 @@ function executeTool(name, args = {}) {
     for (const a of pts) {
       const highV = a.totals.views >= medViews
       const highC = a.totals.completionRate >= avgComp
-      const row = fmtArticleRow(a, avgViews)
+      const row = fmtArticleRow(a, avgViews, 'wechat')
       if (highV && highC) quadrants.high_views_high_completion.push(row)
       else if (!highV && highC) quadrants.low_views_high_completion.push(row)
       else if (highV && !highC) quadrants.high_views_low_completion.push(row)
@@ -397,7 +537,7 @@ function executeTool(name, args = {}) {
   }
 
   if (name === 'get_recent_movers') {
-    const data = store.getDashboardSummary({ platform: 'wechat' })
+    const data = store.getDashboardSummary({ platform })
     const deltas = data.deltas || {}
     const limit = Math.min(50, Math.max(1, Number(args.limit || 10)))
     let movers = Array.isArray(deltas.movers) ? deltas.movers : []
@@ -405,6 +545,7 @@ function executeTool(name, args = {}) {
       movers = movers.filter(m => m.isLongTail)
     }
     return {
+      platform,
       latestDay: deltas.latestDay || null,
       baselineDay: deltas.baselineDay || null,
       totalViewsDelta: deltas.viewsDelta || 0,
@@ -415,14 +556,18 @@ function executeTool(name, args = {}) {
   }
 
   if (name === 'compare_groups') {
-    const data = store.getDashboardSummary({ platform: 'wechat' })
+    const data = store.getDashboardSummary({ platform })
     const scoped = filterByRange(data.articles, args.range || 'all')
     const kwsA = (args.groupAKeywords || []).map(k => String(k).toLowerCase()).filter(Boolean)
     const kwsB = (args.groupBKeywords || []).map(k => String(k).toLowerCase()).filter(Boolean)
-    const matchAny = (title, kws) => kws.some(k => title.toLowerCase().includes(k))
-    const listA = scoped.filter(a => matchAny(a.title, kwsA))
-    const listB = scoped.filter(a => matchAny(a.title, kwsB))
+    const matchAny = (a, kws) => {
+      const hay = `${a.title} ${a.fullText || ''}`.toLowerCase()
+      return kws.some(k => hay.includes(k))
+    }
+    const listA = scoped.filter(a => matchAny(a, kwsA))
+    const listB = scoped.filter(a => matchAny(a, kwsB))
     return {
+      platform,
       range: args.range || 'all',
       groupA: { name: args.groupAName || kwsA.join('/'), keywords: kwsA, stats: buildGroupStats(listA) },
       groupB: { name: args.groupBName || kwsB.join('/'), keywords: kwsB, stats: buildGroupStats(listB) },
@@ -430,12 +575,12 @@ function executeTool(name, args = {}) {
   }
 
   if (name === 'get_article_detail') {
-    const data = store.getDashboardSummary({ platform: 'wechat' })
+    const data = store.getDashboardSummary({ platform })
     const q = String(args.query || '').trim().toLowerCase()
     const match = data.articles.find(a => a.slug.toLowerCase() === q)
-      || data.articles.find(a => a.title.toLowerCase().includes(q))
+      || data.articles.find(a => a.title.toLowerCase().includes(q) || String(a.fullText || '').toLowerCase().includes(q))
     if (!match) {
-      return { found: false, query: args.query, error: 'No matching article found' }
+      return { found: false, platform, query: args.query, error: 'No matching article found' }
     }
     const tracked = data.articles.filter(a => a.totals.views > 0)
     const avgViews = mean(tracked.map(a => a.totals.views))
@@ -445,7 +590,8 @@ function executeTool(name, args = {}) {
 
     const detail = {
       found: true,
-      article: fmtArticleRow(match, avgViews),
+      platform,
+      article: fmtArticleRow(match, avgViews, platform),
       url: getArticleUrl(match),
       vsAccountBaseline: {
         accountMeanViews: Math.round(avgViews),
@@ -462,8 +608,13 @@ function executeTool(name, args = {}) {
       history: match.history || [],
     }
 
-    if (args.includeContent && match.isLocal) {
-      detail.localMarkdown = readLocalArticleMarkdown(match.slug, Number(args.maxContentChars || 3000))
+    if (args.includeContent) {
+      if (platform === 'x' && match.fullText) {
+        detail.fullText = match.fullText
+      }
+      else if (match.isLocal) {
+        detail.localMarkdown = readLocalArticleMarkdown(match.slug, Number(args.maxContentChars || 3000))
+      }
     }
     return detail
   }
@@ -477,13 +628,16 @@ function executeTool(name, args = {}) {
 
 function readResource(uri) {
   if (uri === 'c7s://wechat/overview') {
-    return JSON.stringify(buildOverviewData('all'), null, 2)
+    return JSON.stringify(buildOverviewData('all', 'wechat'), null, 2)
   }
   if (uri === 'c7s://wechat/articles') {
-    return JSON.stringify(executeTool('list_articles', { limit: 100, hideZero: true }), null, 2)
+    return JSON.stringify(executeTool('list_articles', { platform: 'wechat', limit: 100, hideZero: true }), null, 2)
   }
   if (uri === 'c7s://wechat/movers') {
-    return JSON.stringify(executeTool('get_recent_movers', { limit: 20 }), null, 2)
+    return JSON.stringify(executeTool('get_recent_movers', { platform: 'wechat', limit: 20 }), null, 2)
+  }
+  if (uri === 'c7s://x/overview') {
+    return JSON.stringify(buildOverviewData('all', 'x'), null, 2)
   }
   throw new Error(`Unknown resource URI: ${uri}`)
 }

@@ -1,4 +1,5 @@
 import { ingestLocalPayload } from './local-store.js'
+import { hasXPermission, syncX } from './x-adapter.js'
 
 const DEFAULT_HUB_URL = 'http://127.0.0.1:8810'
 const ALARM_NAME = 'doocs-wechat-sync'
@@ -17,6 +18,7 @@ async function getSettings() {
     wechatToken: '',
     wechatTokenUpdatedAt: null,
     lastSync: null,
+    lastSyncX: null,
     pendingPayloads: [],
   })
   return res
@@ -806,6 +808,12 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     syncWechat('extension').then(sendResponse)
     return true
   }
+  if (msg?.type === 'SYNC_X') {
+    getSettings()
+      .then(settings => syncX('extension', { ...(msg.options || {}), hubUrl: settings.hubUrl }))
+      .then(sendResponse)
+    return true
+  }
   if (msg?.type === 'SET_SCHEDULE') {
     applySchedule(msg.intervalMinutes).then(() => sendResponse({ ok: true }))
     return true
@@ -822,10 +830,11 @@ chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
     return true
   }
   if (msg?.type === 'GET_STATUS') {
-    Promise.all([getSettings(), resolveWechatToken()]).then(([settings, resolved]) => {
+    Promise.all([getSettings(), resolveWechatToken(), hasXPermission()]).then(([settings, resolved, xAllowed]) => {
       sendResponse({
         ...settings,
         hasToken: Boolean(resolved.token),
+        hasXPermission: xAllowed,
       })
     })
     return true

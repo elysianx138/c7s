@@ -1,10 +1,16 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
-export const PLATFORMS = ['wechat']
+export const PLATFORMS = ['wechat', 'x']
 
 export const PLATFORM_LABELS = {
   wechat: '微信公众号',
+  x: '𝕏 (Twitter)',
+}
+
+function calcInteractions(platform, m = {}) {
+  const base = Number(m.likes || 0) + Number(m.comments || 0) + Number(m.shares || 0)
+  return platform === 'x' ? base + Number(m.bookmarks || 0) : base
 }
 
 function normalizeTitle(text = '') {
@@ -182,7 +188,7 @@ export class AnalyticsStore {
     const localArticles = this.scanLocalArticles()
 
     if (hasAudience) {
-      db.audienceByPlatform[platform] = {
+      const aud = {
         capturedAt,
         source,
         totalFollowers: toNumber(payload.audience.totalFollowers),
@@ -191,6 +197,11 @@ export class AnalyticsStore {
         ages: Array.isArray(payload.audience.ages) ? payload.audience.ages : [],
         provinces: Array.isArray(payload.audience.provinces) ? payload.audience.provinces : [],
       }
+      if (payload.audience.handle) aud.handle = String(payload.audience.handle)
+      if (payload.audience.following !== undefined) aud.following = toNumber(payload.audience.following)
+      if (payload.audience.isBlueVerified !== undefined) aud.isBlueVerified = Boolean(payload.audience.isBlueVerified)
+      if (payload.audience.totalPosts !== undefined) aud.totalPosts = toNumber(payload.audience.totalPosts)
+      db.audienceByPlatform[platform] = aud
     }
 
     if (hasRevenue) {
@@ -230,6 +241,14 @@ export class AnalyticsStore {
         followers: toNumber(raw.followers ?? raw.metrics?.followers),
         completionRate: toNumber(raw.completionRate ?? raw.metrics?.completionRate),
         revenue: toNumber(raw.revenue ?? raw.metrics?.revenue),
+        bookmarks: toNumber(raw.bookmarks ?? raw.metrics?.bookmarks),
+        reposts: toNumber(raw.reposts ?? raw.metrics?.reposts),
+        quotes: toNumber(raw.quotes ?? raw.metrics?.quotes),
+        detailExpands: toNumber(raw.detailExpands ?? raw.metrics?.detailExpands),
+        profileVisits: toNumber(raw.profileVisits ?? raw.metrics?.profileVisits),
+        urlClicks: toNumber(raw.urlClicks ?? raw.metrics?.urlClicks),
+        engagements: toNumber(raw.engagements ?? raw.metrics?.engagements),
+        mediaViews: toNumber(raw.mediaViews ?? raw.metrics?.mediaViews),
       }
 
       const snapshot = {
@@ -244,6 +263,11 @@ export class AnalyticsStore {
         url: raw.url || '',
         metrics,
       }
+      if (raw.postType) snapshot.postType = String(raw.postType)
+      if (raw.authorHandle) snapshot.authorHandle = String(raw.authorHandle)
+      if (raw.hasMedia !== undefined) snapshot.hasMedia = Boolean(raw.hasMedia)
+      if (raw.hasLink !== undefined) snapshot.hasLink = Boolean(raw.hasLink)
+      if (raw.fullText) snapshot.fullText = String(raw.fullText)
 
       db.snapshots.push(snapshot)
       accepted++
@@ -368,19 +392,29 @@ export class AnalyticsStore {
       }
     }
 
-    // Build unified article table
+    // Build unified article table (seed local Markdown drafts only for wechat/all)
     const articleMap = new Map()
-    for (const art of localArticles) {
-      articleMap.set(art.slug, {
-        slug: art.slug,
-        title: art.title,
-        isLocal: true,
-        wordCount: art.wordCount,
-        imageCount: art.imageCount,
-        updatedAt: art.updatedAt,
-        platforms: {},
-        totals: { views: 0, likes: 0, comments: 0, shares: 0, followers: 0, revenue: 0, completionRate: 0 },
-      })
+    if (platform === 'wechat' || platform === 'all') {
+      for (const art of localArticles) {
+        articleMap.set(art.slug, {
+          slug: art.slug,
+          title: art.title,
+          isLocal: true,
+          wordCount: art.wordCount,
+          imageCount: art.imageCount,
+          updatedAt: art.updatedAt,
+          postType: '',
+          authorHandle: '',
+          hasMedia: false,
+          hasLink: false,
+          fullText: '',
+          platforms: {},
+          totals: {
+            views: 0, likes: 0, comments: 0, shares: 0, followers: 0, revenue: 0, completionRate: 0,
+            bookmarks: 0, reposts: 0, quotes: 0, detailExpands: 0, profileVisits: 0, urlClicks: 0, engagements: 0, mediaViews: 0,
+          },
+        })
+      }
     }
 
     for (const snap of latestMap.values()) {
@@ -392,11 +426,24 @@ export class AnalyticsStore {
           wordCount: 0,
           imageCount: 0,
           updatedAt: snap.capturedAt,
+          postType: snap.postType || '',
+          authorHandle: snap.authorHandle || '',
+          hasMedia: Boolean(snap.hasMedia),
+          hasLink: Boolean(snap.hasLink),
+          fullText: snap.fullText || '',
           platforms: {},
-          totals: { views: 0, likes: 0, comments: 0, shares: 0, followers: 0, revenue: 0, completionRate: 0 },
+          totals: {
+            views: 0, likes: 0, comments: 0, shares: 0, followers: 0, revenue: 0, completionRate: 0,
+            bookmarks: 0, reposts: 0, quotes: 0, detailExpands: 0, profileVisits: 0, urlClicks: 0, engagements: 0, mediaViews: 0,
+          },
         })
       }
       const row = articleMap.get(snap.articleSlug)
+      if (!row.postType && snap.postType) row.postType = snap.postType
+      if (!row.authorHandle && snap.authorHandle) row.authorHandle = snap.authorHandle
+      if (!row.hasMedia && snap.hasMedia) row.hasMedia = true
+      if (!row.hasLink && snap.hasLink) row.hasLink = true
+      if (!row.fullText && snap.fullText) row.fullText = snap.fullText
       row.note = db.notesBySlug[snap.articleSlug] || ''
       row.platforms[snap.platform] = {
         platformArticleId: snap.platformArticleId,
@@ -436,23 +483,34 @@ export class AnalyticsStore {
 
     for (const row of articleMap.values()) {
       row.note = db.notesBySlug[row.slug] || ''
-      const pList = Object.values(row.platforms)
+      const pEntries = Object.entries(row.platforms)
+      const pList = pEntries.map(([, p]) => p)
       let compSum = 0
       let compCount = 0
-      for (const p of pList) {
+      let interSum = 0
+      for (const [pKey, p] of pEntries) {
         row.totals.views += p.metrics.views
         row.totals.likes += p.metrics.likes
         row.totals.comments += p.metrics.comments
         row.totals.shares += p.metrics.shares
         row.totals.followers += p.metrics.followers
         row.totals.revenue = Number((row.totals.revenue + p.metrics.revenue).toFixed(2))
+        row.totals.bookmarks += Number(p.metrics.bookmarks || 0)
+        row.totals.reposts += Number(p.metrics.reposts || 0)
+        row.totals.quotes += Number(p.metrics.quotes || 0)
+        row.totals.detailExpands += Number(p.metrics.detailExpands || 0)
+        row.totals.profileVisits += Number(p.metrics.profileVisits || 0)
+        row.totals.urlClicks += Number(p.metrics.urlClicks || 0)
+        row.totals.engagements += Number(p.metrics.engagements || 0)
+        row.totals.mediaViews += Number(p.metrics.mediaViews || 0)
+        interSum += calcInteractions(pKey, p.metrics)
         if (p.metrics.completionRate > 0) {
           compSum += p.metrics.completionRate
           compCount++
         }
       }
       row.totals.completionRate = compCount > 0 ? Number((compSum / compCount).toFixed(3)) : 0
-      row.interactions = row.totals.likes + row.totals.comments + row.totals.shares
+      row.interactions = interSum
       row.interactionRate = row.totals.views > 0 ? Number((row.interactions / row.totals.views).toFixed(4)) : 0
 
       // Per-article daily history & delta vs baselineDay
@@ -461,7 +519,7 @@ export class AnalyticsStore {
         ? [...dMap.entries()].sort(([a], [b]) => a.localeCompare(b)).slice(-30).map(([date, s]) => ({
             date,
             views: s.metrics.views,
-            interactions: s.metrics.likes + s.metrics.comments + s.metrics.shares,
+            interactions: calcInteractions(s.platform, s.metrics),
           }))
         : []
 
@@ -470,7 +528,7 @@ export class AnalyticsStore {
       if (baselineDay && dMap && dMap.has(baselineDay) && row.totals.views > 0) {
         const baseSnap = dMap.get(baselineDay)
         const baseViews = Number(baseSnap.metrics?.views || 0)
-        const baseInter = Number(baseSnap.metrics?.likes || 0) + Number(baseSnap.metrics?.comments || 0) + Number(baseSnap.metrics?.shares || 0)
+        const baseInter = calcInteractions(baseSnap.platform, baseSnap.metrics)
         if (baseViews > 0) {
           viewsDelta = Math.max(0, row.totals.views - baseViews)
           interDelta = Math.max(0, row.interactions - baseInter)
@@ -512,6 +570,11 @@ export class AnalyticsStore {
       totalFollowers: 0,
       totalRevenue: 0,
       avgCompletionRate: 0,
+      totalBookmarks: 0,
+      totalDetailExpands: 0,
+      totalProfileVisits: 0,
+      totalUrlClicks: 0,
+      hasAnalyticsMetrics: false,
     }
     let compSum = 0
     let compCount = 0
@@ -521,11 +584,16 @@ export class AnalyticsStore {
       kpi.totalShares += a.totals.shares
       kpi.totalFollowers += a.totals.followers
       kpi.totalRevenue = Number((kpi.totalRevenue + a.totals.revenue).toFixed(2))
+      kpi.totalBookmarks += a.totals.bookmarks
+      kpi.totalDetailExpands += a.totals.detailExpands
+      kpi.totalProfileVisits += a.totals.profileVisits
+      kpi.totalUrlClicks += a.totals.urlClicks
       if (a.totals.completionRate > 0) {
         compSum += a.totals.completionRate
         compCount++
       }
     }
+    kpi.hasAnalyticsMetrics = kpi.totalDetailExpands > 0 || kpi.totalProfileVisits > 0 || kpi.totalUrlClicks > 0
     kpi.avgCompletionRate = compCount > 0 ? Number((compSum / compCount).toFixed(3)) : 0
 
     // Trend series by day (using latest snapshot per article+platform on each day)
@@ -552,7 +620,7 @@ export class AnalyticsStore {
         for (const s of snapMap.values()) {
           views += s.metrics.views
           shares += s.metrics.shares
-          interactions += s.metrics.likes + s.metrics.comments + s.metrics.shares
+          interactions += calcInteractions(s.platform, s.metrics)
         }
         return { date, views, interactions, shares }
       })
@@ -571,13 +639,34 @@ export class AnalyticsStore {
       : 0
 
     const clamp100 = v => Math.max(0, Math.min(100, Math.round(v)))
-    const radar = [
-      { key: 'reach', label: '阅读触达', value: clamp100((avgViews / 5000) * 100), raw: `${Math.round(avgViews)} 均读` },
-      { key: 'completion', label: '完读留存', value: clamp100((kpi.avgCompletionRate / 0.75) * 100), raw: `${(kpi.avgCompletionRate * 100).toFixed(1)}%` },
-      { key: 'interaction', label: '互动热度', value: clamp100((avgInteractionRate / 0.12) * 100), raw: `${(avgInteractionRate * 100).toFixed(1)}%` },
-      { key: 'share', label: '转发传播', value: clamp100((avgShareRate / 0.05) * 100), raw: `${(avgShareRate * 100).toFixed(1)}%` },
-      { key: 'growth', label: '涨粉转化', value: clamp100((avgFollowRate / 0.025) * 100), raw: `${(avgFollowRate * 100).toFixed(2)}%` },
-    ]
+    let radar
+    if (platform === 'x') {
+      const avgBookmarkRate = tracked.length
+        ? tracked.reduce((acc, a) => acc + (a.totals.views ? a.totals.bookmarks / a.totals.views : 0), 0) / tracked.length
+        : 0
+      const avgReplyRate = tracked.length
+        ? tracked.reduce((acc, a) => acc + (a.totals.views ? a.totals.comments / a.totals.views : 0), 0) / tracked.length
+        : 0
+      const avgExpandRate = tracked.length
+        ? tracked.reduce((acc, a) => acc + (a.totals.views ? a.totals.detailExpands / a.totals.views : 0), 0) / tracked.length
+        : 0
+      radar = [
+        { key: 'reach', label: '曝光触达', value: clamp100((avgViews / 3000) * 100), raw: `${Math.round(avgViews)} 均曝` },
+        { key: 'bookmark', label: '书签留存', value: clamp100((avgBookmarkRate / 0.03) * 100), raw: `${(avgBookmarkRate * 100).toFixed(2)}%` },
+        { key: 'reply', label: '讨论回复', value: clamp100((avgReplyRate / 0.02) * 100), raw: `${(avgReplyRate * 100).toFixed(2)}%` },
+        { key: 'share', label: '转发破圈', value: clamp100((avgShareRate / 0.02) * 100), raw: `${(avgShareRate * 100).toFixed(2)}%` },
+        { key: 'expand', label: '展开转化', value: clamp100((avgExpandRate / 0.08) * 100), raw: `${(avgExpandRate * 100).toFixed(2)}%` },
+      ]
+    }
+    else {
+      radar = [
+        { key: 'reach', label: '阅读触达', value: clamp100((avgViews / 5000) * 100), raw: `${Math.round(avgViews)} 均读` },
+        { key: 'completion', label: '完读留存', value: clamp100((kpi.avgCompletionRate / 0.75) * 100), raw: `${(kpi.avgCompletionRate * 100).toFixed(1)}%` },
+        { key: 'interaction', label: '互动热度', value: clamp100((avgInteractionRate / 0.12) * 100), raw: `${(avgInteractionRate * 100).toFixed(1)}%` },
+        { key: 'share', label: '转发传播', value: clamp100((avgShareRate / 0.05) * 100), raw: `${(avgShareRate * 100).toFixed(1)}%` },
+        { key: 'growth', label: '涨粉转化', value: clamp100((avgFollowRate / 0.025) * 100), raw: `${(avgFollowRate * 100).toFixed(2)}%` },
+      ]
+    }
 
     const hasDemoData = db.snapshots.some(s => s.source === 'demo')
     const activePlatform = platform === 'all' ? 'wechat' : platform
