@@ -46,15 +46,48 @@
 
 ---
 
+- **彻底干掉「截 5 张图喂 AI」**：
+  - **一键「复制给 AI」**：顶栏点击 1 秒复制专为大模型优化的高密度 Markdown 上下文，直接粘贴进 DeepSeek / 豆包 / ChatGPT / Claude（自动尊重隐私模式）。
+  - **原生本地 MCP Server（`server/mcp.mjs`，零 `npm install`）**：完整实现 MCP 三大原语（**7 Tools + 3 Resources + 3 Prompts**），让 Claude / Cursor / Codex 直接调用四象限拆解、老文长尾雷达、A/B 关键词分组对照与本地原稿联动分析！
+
+---
+
+## 接入本地 MCP Server（Claude Desktop / Cursor / Codex）
+
+无需 `npm install`（仅需 Node.js `>= 22`），在任意支持 MCP 的客户端配置中加入以下 5 行 JSON：
+
+```json
+{
+  "mcpServers": {
+    "c7s": {
+      "command": "node",
+      "args": ["/你的路径/c7s/server/mcp.mjs"],
+      "env": {
+        "C7S_DATA_FILE": "/你的路径/c7s/data/metrics.json"
+      }
+    }
+  }
+}
+```
+
+*(提示：若只使用纯浏览器扩展，可在扩展看板点「数据 ▾ → 全量数据备份 (JSON)」导出文件，并将 `C7S_DATA_FILE` 指向该路径；若同时运行了本地 Node 服务，扩展同步会自动静默双写至 `data/metrics.json`。)*
+
+### 内置 MCP 能力一览
+
+- **7 个分析 Tools**：`get_account_overview`、`list_articles`、`get_quadrant_breakdown`、`get_recent_movers`、`compare_groups`（两组关键词 A/B 流量实验对照）、`get_article_detail`（支持连读本地 `articles/` Markdown 原稿）、`save_article_note`
+- **3 个 Resources**：`c7s://wechat/overview`、`c7s://wechat/articles`、`c7s://wechat/movers`
+- **3 个 Prompts**：`morning-brief`（晨间 30 秒体检）、`topic-experiment`（选题与标题实验）、`monthly-review`（近 30 天复盘）
+
+---
+
 ## 路线图（Roadmap）
 
 详见产品边界与设计宪法：[docs/PRODUCT_BOUNDARY.md](./docs/PRODUCT_BOUNDARY.md)
 
-- [x] **v1.0 Local**：零 Node.js 纯浏览器扩展一体包，打穿微信公众号全量历史文章、批量完读率、100 粉流量主收益与曝光、读者画像、跨日增量与老文长尾捕捉、行内展开单篇抽屉、隐私模式、PNG 复盘卡片与 Markdown/CSV/JSON 本地资产导出导入
+- [x] **v1.0 Local + MCP**：零 Node.js 纯浏览器扩展一体包 + 「一键复制给 AI」+ 零依赖本地 MCP Server（7 Tools / 3 Resources / 3 Prompts），打穿微信公众号全量历史文章、批量完读率、100 粉流量主收益与曝光、读者画像、跨日增量与老文长尾捕捉、行内展开单篇抽屉、隐私模式、PNG 复盘卡片与 Markdown/CSV/JSON 本地资产导出导入
 - [ ] **v1.1（按真实用户反馈排期）**：
-  - **本地 MCP Server**（让 Claude / Cursor / Codex 直接查询你的本地公众号真实数据，形成 AI 写作与流量实验闭环）
   - 按种子用户投票接入第二个内容平台独立 Adapter（小红书 / 知乎 / 即刻 / 头条等）
-- [ ] **v1.2**：一键上架 Chrome Web Store / Edge Add-ons
+  - 一键上架 Chrome Web Store / Edge Add-ons
 
 ---
 

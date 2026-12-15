@@ -978,41 +978,86 @@ function exportCsv() {
   downloadBlob(`c7s-wechat-${state.range}-${stamp}.csv`, `\uFEFF${lines.join('\r\n')}`, 'text/csv;charset=utf-8')
 }
 
-function exportMarkdown() {
+function buildAiContextMarkdown() {
   const data = state.data
-  if (!data) return
+  if (!data) return ''
   const scoped = (state.scopedArticles || []).filter(a => a.totals.views > 0)
   const totalViews = scoped.reduce((s, a) => s + a.totals.views, 0)
   const totalInter = scoped.reduce((s, a) => s + a.interactions, 0)
   const withComp = scoped.filter(a => a.totals.completionRate > 0)
   const avgComp = withComp.length ? withComp.reduce((s, a) => s + a.totals.completionRate, 0) / withComp.length : 0
-  const top5 = [...scoped].sort((a, b) => b.totals.views - a.totals.views).slice(0, 5)
+  const medViews = computeMedian(scoped.map(a => a.totals.views))
   const stamp = new Date().toISOString().slice(0, 10)
   const rangeLabel = RANGE_LABELS[state.range] || '全部文章'
+  const deltas = data.deltas || {}
+  const movers = Array.isArray(deltas.movers) ? deltas.movers : []
 
   const lines = [
-    `# 公众号数据复盘（${rangeLabel} · ${stamp}）`,
+    `# 微信公众号真实数据上下文（${rangeLabel} · 截止 ${stamp}）`,
     '',
-    `- **有效文章**：${scoped.length} 篇`,
-    `- **总阅读量**：${totalViews.toLocaleString('zh-CN')}`,
-    `- **总互动量**：${totalInter.toLocaleString('zh-CN')}`,
-    `- **平均完读率**：${(avgComp * 100).toFixed(1)}%`,
-    ...(state.privacy
-      ? []
-      : [
-          `- **粉丝总数**：${data.audience?.totalFollowers || 0}（近 30 日净增 ${data.audience?.netGain30d || 0}）`,
-          `- **近 30 日流量主收入**：¥${Number(data.revenue?.total30d || 0).toFixed(2)}（曝光 ${data.revenue?.exposureCount || 0}）`,
-        ]),
-    '',
-    '## Top 5 文章',
-    '',
-    '| 标题 | 发布日期 | 阅读量 | 完读率 | 互动率 |',
-    '| :--- | :---: | ---: | ---: | ---: |',
-    ...top5.map(a => `| ${a.title.replace(/\|/g, '｜')} | ${getArticlePublishedAt(a) || '—'} | ${a.totals.views} | ${a.totals.completionRate ? `${(a.totals.completionRate * 100).toFixed(1)}%` : '—'} | ${(a.interactionRate * 100).toFixed(1)}% |`),
-    '',
-    '> Exported by c7s (Local-First Creator Analytics)',
+    '## 1. 账号大盘',
+    `- 有效文章：${scoped.length} 篇（总阅读 ${totalViews.toLocaleString('zh-CN')} · 中位阅读 ${Math.round(medViews)} · 总互动 ${totalInter} · 平均完读率 ${(avgComp * 100).toFixed(1)}%）`,
   ]
-  downloadBlob(`c7s-summary-${state.range}-${stamp}.md`, lines.join('\n'), 'text/markdown;charset=utf-8')
+  if (deltas.baselineDay && deltas.viewsDelta > 0) {
+    lines.push(`- 近期增量（对比 ${deltas.baselineDay}）：阅读 +${deltas.viewsDelta} · 互动 +${deltas.interactionsDelta || 0}`)
+  }
+  if (!state.privacy) {
+    if (data.audience) {
+      lines.push(`- 粉丝大盘：总粉 ${data.audience.totalFollowers || 0}（近 30 日净增 ${data.audience.netGain30d >= 0 ? '+' : ''}${data.audience.netGain30d || 0}）`)
+    }
+    if (data.revenue?.enabled) {
+      lines.push(`- 近 30 日流量主：收益 ¥${Number(data.revenue.total30d || 0).toFixed(2)} · 曝光 ${data.revenue.exposureCount || 0} · eCPM ¥${Number(data.revenue.ecpm || 0).toFixed(2)}`)
+    }
+  }
+  if (data.audience?.genders?.length || data.audience?.ages?.length) {
+    const gStr = (data.audience.genders || []).map(g => `${g.label}${(g.ratio * 100).toFixed(0)}%`).join(' / ')
+    const aStr = (data.audience.ages || []).slice(0, 4).map(a => `${a.label}:${(a.ratio * 100).toFixed(0)}%`).join(', ')
+    const pStr = (data.audience.provinces || []).slice(0, 5).map(p => p.label).join('、')
+    lines.push(`- 读者画像：性别(${gStr || '—'}) · 主力年龄(${aStr || '—'}) · Top 地域(${pStr || '—'})`)
+  }
+
+  if (movers.length > 0) {
+    lines.push('', `## 2. 近期起量文章（对比 ${deltas.baselineDay}）`)
+    for (const m of movers.slice(0, 7)) {
+      lines.push(`- 《${m.title}》（${m.publishedAt || '—'}）：+${m.viewsDelta} 读（总读 ${m.views}）${m.isLongTail ? ' [长尾老文]' : ''}`)
+    }
+  }
+
+  const sorted = [...scoped].sort((a, b) => b.totals.views - a.totals.views)
+  lines.push(
+    '',
+    `## 3. 全部有效文章明细（共 ${sorted.length} 篇，按阅读降序）`,
+    '| 标题 | 发布日 | 阅读 | 完读率 | 点赞 | 转发 | 涨粉 | 互动率 | 备注 |',
+    '| :--- | :---: | ---: | ---: | ---: | ---: | ---: | ---: | :--- |',
+    ...sorted.map(a => `| ${a.title.replace(/\|/g, '｜')} | ${getArticlePublishedAt(a) || '—'} | ${a.totals.views} | ${a.totals.completionRate ? `${(a.totals.completionRate * 100).toFixed(1)}%` : '—'} | ${a.totals.likes} | ${a.totals.shares} | ${a.totals.followers} | ${(a.interactionRate * 100).toFixed(1)}% | ${(a.note || '').replace(/\|/g, '｜').replace(/\n/g, ' ')} |`),
+    '',
+    '> 由 c7s（Local-First）一键导出，可直接基于以上客观数据进行复盘、象限对比或下一篇流量实验分析。',
+  )
+  return lines.join('\n')
+}
+
+async function copyForAi() {
+  const btn = $('#btnCopyAi')
+  const text = buildAiContextMarkdown()
+  if (!text) return
+  try {
+    await navigator.clipboard.writeText(text)
+    if (btn) {
+      const orig = btn.textContent
+      btn.textContent = '✓ 已复制给 AI'
+      setTimeout(() => { btn.textContent = orig }, 1800)
+    }
+  }
+  catch {
+    downloadBlob(`c7s-ai-context-${state.range}.md`, text, 'text/markdown;charset=utf-8')
+  }
+}
+
+function exportMarkdown() {
+  const text = buildAiContextMarkdown()
+  if (!text) return
+  const stamp = new Date().toISOString().slice(0, 10)
+  downloadBlob(`c7s-summary-${state.range}-${stamp}.md`, text, 'text/markdown;charset=utf-8')
 }
 
 async function exportJsonBackup() {
@@ -1152,6 +1197,7 @@ document.addEventListener('click', (e) => {
   }
 })
 
+$('#btnCopyAi')?.addEventListener('click', copyForAi)
 $('#btnExportCard').addEventListener('click', () => { exportPopover.classList.add('hidden'); exportShareCardPng() })
 $('#btnExportCsv').addEventListener('click', () => { exportPopover.classList.add('hidden'); exportCsv() })
 $('#btnExportMd').addEventListener('click', () => { exportPopover.classList.add('hidden'); exportMarkdown() })
