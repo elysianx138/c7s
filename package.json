@@ -13,6 +13,7 @@
     "node": ">=22.0.0"
   },
   "scripts": {
+    "test": "node --test tests/c7s.test.mjs",
     "start": "node server/index.mjs",
     "start:bg": "node scripts/start-local.mjs",
     "start:no-browser": "node scripts/start-local.mjs --no-browser"
