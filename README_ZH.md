@@ -53,6 +53,24 @@
 
 ## 快速开始
 
+### 🤖 方式零：直接交给你的 AI 助手一键安装（推荐）
+
+把下面这段话直接发给 **Claude Code、Cursor、Codex 或 Antigravity**，AI 会自动帮你拉代码、配好零依赖本地 MCP 并算好绝对路径：
+
+```text
+请参照 https://github.com/elysianx138/c7s 的 llms.txt 帮我一键安装 c7s：
+1. 将 https://github.com/elysianx138/c7s.git 克隆到本地目录（如 ~/c7s）；
+2. 将零依赖 MCP 服务（server/mcp.mjs，无需 npm install）自动写入我当前客户端的 MCP 配置文件，并填好真实绝对路径的 C7S_DATA_FILE（<clone_dir>/data/metrics.json）；
+3. 检查本机 Node.js 版本（>= 22）后，按需帮我后台启动本地镜像服务（node scripts/start-local.mjs --no-browser）；
+4. 把 <clone_dir>/extension 的完整绝对路径发给我（如方便请直接帮我打开该文件夹），方便我在 Chrome/Edge 里一键加载。
+```
+
+> **提示**：出于浏览器安全机制，Chrome 和 Edge 不允许外部脚本静默安装本地未上架扩展，因此只需要你最后在浏览器扩展页点一下 **「加载已解压的扩展程序」** 选中 AI 给你的文件夹即可。
+
+---
+
+### 方式一：手动安装
+
 浏览器扩展开箱即用，**无需安装 Node.js 或执行 `npm install`**。
 
 1. **获取扩展（二选一）**

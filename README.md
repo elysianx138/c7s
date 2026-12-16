@@ -53,6 +53,24 @@
 
 ## Quick Start
 
+### Option 0: Ask Your AI Agent to Install It (Recommended)
+
+Paste this prompt into **Claude Code, Cursor, Codex, or Antigravity**—your AI will clone the repo, wire up the zero-dependency MCP server automatically, and hand you the exact folder to load into Chrome/Edge:
+
+```text
+Please install and set up c7s (https://github.com/elysianx138/c7s) for me by following its llms.txt:
+1. Clone https://github.com/elysianx138/c7s.git to a clean local directory (e.g. ~/c7s).
+2. Register its zero-dependency MCP server (server/mcp.mjs, no npm install needed) in my client's MCP config with the exact absolute C7S_DATA_FILE path (<clone_dir>/data/metrics.json).
+3. Check if Node.js >= 22 is installed; if so, optionally start the local mirror in the background (node scripts/start-local.mjs --no-browser).
+4. Print the exact absolute path to <clone_dir>/extension so I can click "Load unpacked" once in Chrome/Edge.
+```
+
+> **Note**: Due to browser security policies, Chrome and Edge require you to click **Load unpacked** once to load a local extension—everything before and after that click is automated by your AI.
+
+---
+
+### Option 1: Manual Setup
+
 The Chrome / Edge extension works out of the box—**no Node.js installation or `npm install` required**.
 
 1. **Get the extension**

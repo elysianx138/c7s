@@ -31,6 +31,24 @@ Run with `node server/mcp.mjs` (Node.js >= 22.0.0). Env vars: `C7S_DATA_FILE` (o
 - **Resources (4)**: `c7s://wechat/overview`, `c7s://wechat/articles`, `c7s://wechat/movers`, `c7s://x/overview`.
 - **Prompts (3)**: `morning-brief`, `topic-experiment`, `monthly-review`.
 
+## Automated Setup Instructions for AI Agents
+
+When a user asks you to download, install, or configure `c7s`, execute these steps in order:
+
+1. **Clone repository** (or download and unzip the latest release `c7s-extension-*.zip` from GitHub Releases if `git` is unavailable):
+   - `git clone https://github.com/elysianx138/c7s.git <install_dir>` (e.g. `~/c7s` or `%USERPROFILE%\c7s`). Zero `npm install` is required.
+2. **Verify Node.js for MCP / local mirror** (`node -v`):
+   - If Node.js `>= 22.0.0` is available, register `c7s` in the user's active MCP client configuration (`~/.gemini/config/mcp_config.json`, Claude Desktop config, `.mcp.json`, or Codex config) with:
+     - `command`: `"node"`
+     - `args`: `["<abs_install_dir>/server/mcp.mjs"]`
+     - `env`: `{ "C7S_DATA_FILE": "<abs_install_dir>/data/metrics.json" }`
+   - Optionally start the background disk-mirror server so extension syncs automatically persist `data/metrics.json` for MCP:
+     - `node <abs_install_dir>/scripts/start-local.mjs --no-browser`
+   - Never write anything non-JSON-RPC to `stdout` in MCP tools or edit `data/` directly with personal placeholder files.
+3. **Guide final browser extension load (respect browser security boundaries)**:
+   - Never attempt to modify browser Preferences/Secure Preferences or bypass Chrome/Edge extension install security.
+   - Instead, print the exact absolute path to `<abs_install_dir>/extension` (optionally open it in Finder / Explorer if requested) and instruct the user: open `chrome://extensions/` or `edge://extensions/`, enable **Developer mode**, click **Load unpacked**, and select `<abs_install_dir>/extension`.
+
 ## Optional
 
 - [package.json](./package.json): Repository metadata (`v1.1.0`) and optional Node HTTP startup scripts (`start`, `start:bg`, `start:no-browser`).
