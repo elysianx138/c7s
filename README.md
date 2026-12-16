@@ -7,8 +7,8 @@
 </picture>
 
 <p>
-  <strong>微信公众号 + 𝕏 (Twitter) 纯本地数据看板浏览器扩展 + 零依赖本地 MCP Server</strong><br />
-  <sub>Local-first Chrome / Edge Manifest V3 analytics extension and zero-dependency stdio MCP server for WeChat Official Account &amp; X (Twitter).</sub>
+  <strong>Local-first Chrome / Edge MV3 Analytics Extension &amp; Zero-Dependency MCP Server for 𝕏 (Twitter) &amp; WeChat Official Account</strong><br />
+  <sub>Stop taking 5 dashboard screenshots to feed Claude or ChatGPT. Sync locally, spot long-tail movers, and query your real metrics directly via MCP.</sub>
 </p>
 
 <p>
@@ -20,194 +20,198 @@
 </p>
 
 <p>
-  <a href="#快速开始">快速开始</a> ·
-  <a href="#核心功能">核心功能</a> ·
-  <a href="#权限与隐私透明表">权限与隐私</a> ·
-  <a href="#ai-协作与本地-mcp-server">AI 与 MCP</a> ·
-  <a href="#系统架构">系统架构</a>
+  <strong>English</strong> · <a href="./README_ZH.md">中文</a>
+</p>
+
+<p>
+  <a href="#quick-start">Quick Start</a> ·
+  <a href="#core-capabilities">Core Capabilities</a> ·
+  <a href="#permissions--privacy-transparency">Permissions &amp; Privacy</a> ·
+  <a href="#ai-workflow--local-mcp-server">AI &amp; MCP Server</a> ·
+  <a href="#architecture">Architecture</a>
 </p>
 
 </div>
 
 ---
 
-**c7s**（*Creator Analytics*）是一款面向创作者的**纯本地浏览器扩展**。安装后无需启动任何后端服务，直接在浏览器本地同步**微信公众号**与 **𝕏 (Twitter)** 的历史内容表现、读者/粉丝质量与跨日增量，提供跨平台概览与多态分析看板，并支持一键导出给大模型或通过标准 **MCP（Model Context Protocol）** 接入 AI 助手进行本地分析。
+**c7s** (*Creator Analytics*) is a **100% local-first browser extension** built for indie hackers, AI-assisted creators, and one-person companies (OPCs). Without spinning up any cloud backend, it syncs your **𝕏 (Twitter)** and **WeChat Official Account** performance directly inside your browser, captures cross-day deltas and long-tail resurfaces, and exposes structured analytics to your AI coding or writing assistant via one-click **Copy for AI** or a zero-dependency **MCP (Model Context Protocol)** server.
 
-> **当前支持平台**：**微信公众号（`mp.weixin.qq.com`）** + **𝕏 / Twitter（`x.com`）**；浏览器扩展本体**零 Node.js 依赖**，所有数据仅保存在本地浏览器的 `chrome.storage.local` 中。
+> **Supported Platforms**: **𝕏 / Twitter (`x.com`)** + **WeChat Official Account (`mp.weixin.qq.com`)**. The extension requires **zero Node.js setup** and persists everything locally in `chrome.storage.local`.
 
 ---
 
-## 界面预览
+## Preview
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./docs/assets/dashboard-dark.png" />
   <source media="(prefers-color-scheme: light)" srcset="./docs/assets/dashboard-light.png" />
-  <img alt="c7s 数据看板预览" src="./docs/assets/dashboard-light.png" width="100%" />
+  <img alt="c7s Dashboard Preview" src="./docs/assets/dashboard-light.png" width="100%" />
 </picture>
 
 ---
 
-## 快速开始
+## Quick Start
 
-浏览器扩展开箱即用，**无需安装 Node.js 或执行 `npm install`**。
+The Chrome / Edge extension works out of the box—**no Node.js installation or `npm install` required**.
 
-1. **获取扩展（二选一）**
-   - **直接下载安装包（推荐）**：前往 [GitHub Releases](https://github.com/elysianx138/c7s/releases) 下载最新 `c7s-extension-v1.1.0.zip` 并解压到本地目录；
-   - **或克隆仓库**：
+1. **Get the extension**
+   - **Download release (recommended)**: Grab `c7s-extension-v1.1.1.zip` from [GitHub Releases](https://github.com/elysianx138/c7s/releases) and unzip it;
+   - **Or clone this repo**:
      ```bash
      git clone https://github.com/elysianx138/c7s.git
      ```
-2. **加载浏览器扩展**
-   - 打开 Chrome（`chrome://extensions/`）或 Edge（`edge://extensions/`）；
-   - 开启右上角 **开发者模式（Developer mode）**；
-   - 点击 **加载已打包的扩展程序（Load unpacked）**，选择解压目录（或仓库内的 **`extension/`** 目录）。
-3. **同步公众号数据**
-   - 在同一浏览器中登录 [微信公众号后台](https://mp.weixin.qq.com/)；
-   - 点击浏览器工具栏右上角的 **c7s** 图标 → **打开数据看板** → 点击顶栏 **「立即同步」**；
-   - 也可在扩展弹窗中开启定时自动同步（默认关闭，可选 30 分钟 / 1 小时 / 4 小时）。
-4. **同步 𝕏 (Twitter) 数据（可选）**
-   - 在同一浏览器中登录 [x.com](https://x.com/)；
-   - 在看板顶部切换至 **「𝕏」** 视图，点击 **「立即同步」**，按浏览器弹窗提示一次性授予按需宿主权限（`cookies` + `https://x.com/*`）即可在本地同源拉取原创帖、15 项创作者分析指标与粉丝质量数据。
+2. **Load unpacked in Chrome or Edge**
+   - Open `chrome://extensions/` or `edge://extensions/`;
+   - Enable **Developer mode** in the top-right corner;
+   - Click **Load unpacked** and select the unzipped folder (or the **`extension/`** directory in this repo).
+3. **Sync 𝕏 (Twitter)**
+   - Sign in to [x.com](https://x.com/) in the same browser;
+   - Open **c7s** → **Open Dashboard**, switch to the **𝕏** tab, and click **Sync Now** (or switch the topbar toggle to **EN** / **中文** anytime);
+   - Grant the on-demand permission prompt (`cookies` + `https://x.com/*`) once to pull your original posts, 15 Creator Analytics metrics, and verified/active follower ratios locally.
+4. **Sync WeChat Official Account (Optional)**
+   - Sign in to [WeChat MP (`mp.weixin.qq.com`)](https://mp.weixin.qq.com/) in the same browser;
+   - Switch to the **WeChat** tab and click **Sync Now** (or enable optional background auto-sync every 30m / 1h / 4h in the extension popup).
 
 ---
 
-## 核心功能
+## Core Capabilities
 
-| 模块 | 能力说明 |
+| Module | What It Does |
 | :--- | :--- |
-| **双平台同源同步** | **微信公众号**：批量分页拉取全部历史文章、完读率与读后涨粉、100 粉流量主近 30 日收益与曝光/点击/eCPM、粉丝与省市区画像。<br />**𝕏 (Twitter)**：同源 GraphQL 分页拉取公开原创帖（默认 `90 天 / 5 页 / 200 条` 轻量上限保护大号，优先保留非评论内容），并为开启 Creator Analytics 的账号补充 `contentPageQuery`（15 项深度指标：曝光、书签、详情展开、主页访问、外链点击、贴内涨粉等）及 `accountOverviewDailyQuery`（蓝标粉占比、24h 活跃粉丝占比）。 |
-| **跨平台与多态看板** | 提供 **概览（Overview）** 跨平台对照、**公众号** 视角（阅读 × 完读率四象限、`收益与曝光` / `阅读趋势` 双 Tab 图表）与 **𝕏** 视角（曝光 × 书签/互动率四象限、互动转化漏斗、默认过滤评论的 `原创/串推/引用` 主视图且支持一键切回评论）；双平台均支持 `全部` / `近 30 天` / `近 7 天` 切片、长尾起量榜与明细表格分页（`上一页 / 下一页` + `20/50/100 条/页`）。 |
-| **单篇/单帖行内抽屉** | 点击表格任意文章或推文即可原地展开：全盘均值对比倍率、跨日走势图、仅本地保存的实验备注，以及原文直达链接。 |
-| **隐私与资产导出** | 顶栏一键开启 **隐私/录屏模式（👁）** 模糊敏感金额与粉丝数（不影响公开推文互动）；支持导出 **复盘卡片（PNG）**、**明细表格（CSV）**、**复盘摘要（Markdown）** 与 **全量备份 / 导入恢复（JSON）**。 |
-| **AI 协同分析** | 顶栏一键 **「复制给 AI」** 生成结构化 Markdown 上下文（自动遵循隐私模式）；也可配置零依赖本地 **MCP Server** 让 Claude / Cursor / Codex 通过 `platform: "wechat" \| "x"` 直接查询双平台数据。 |
+| **Same-Origin Multi-Platform Sync** | **𝕏 (Twitter)**: GraphQL pagination for public posts (lightweight default cap of `90D / 5 pages / 200 items` prioritizing non-replies to protect large accounts), plus `contentPageQuery` (15 Creator Analytics metrics: impressions, bookmarks, detail expands, profile visits, URL clicks, follows) and `accountOverviewDailyQuery` (verified follower share & 24h active followers).<br />**WeChat Official Account**: Batch-first pagination across published articles, completion rate, post-read follows, 30D Ad Revenue / eCPM, and audience gender/age/region demographics. |
+| **Objective Multi-View Dashboard** | Switch seamlessly between **Overview** (cross-platform side-by-side), **𝕏** (`Impressions × Bookmark Rate` quadrant, Engagement & Conversion Funnel, post-type filter hiding replies by default), and **WeChat** (`Views × Completion` quadrant, dual `Revenue & Ads / Views Trend` chart). Includes `All / 30D / 7D` slicing, cross-day **Movers** (long-tail >7D badges), paginated metrics table (`20/50/100`), and instant **EN / 中文** switching. |
+| **Inline Post / Article Drawer** | Click any row or quadrant dot to expand in place: benchmark multipliers against your own median/average, cross-day impression/view history sparkline, private local experiment notes, and direct link to the original post. |
+| **Privacy Mode & Portable Exports** | One-click **Privacy / Screen-share Mode (👁)** blurs sensitive follower counts and revenue figures before screenshots or demos. Export **Summary Cards (PNG)**, **Metrics Tables (CSV)**, **Markdown Reports**, and **Full JSON Backups / Restores**. |
+| **AI & Local MCP Integration** | Click **Copy for AI** to put a high-density Markdown context (honoring privacy blur) on your clipboard—zero setup. Or attach the zero-dependency **MCP Server** so Claude Desktop, Cursor, or Codex can query `platform: "x" \| "wechat"` natively. |
 
 ---
 
-## 权限与隐私透明表
+## Permissions & Privacy Transparency
 
-`c7s` 遵循 **100% Local-First** 原则：不设第三方云端服务器，不上传任何 Cookie、Token 或账号数据，不使用遥测统计。以下为 [`extension/manifest.json`](./extension/manifest.json) 声明的全部权限及其唯一用途：
+`c7s` is **100% Local-First**: zero cloud servers, zero telemetry, and cookies/tokens never leave your browser. Below is every permission declared in [`extension/manifest.json`](./extension/manifest.json):
 
-| 声明项 | 类别 | 用途说明 |
+| Permission | Kind | Sole Purpose |
 | :--- | :--- | :--- |
-| `storage` / `unlimitedStorage` | API 权限 | 在本机浏览器 `chrome.storage.local`（键名 `c7sDb`）持久化多平台快照、跨日历史与本地备注 |
-| `alarms` | API 权限 | 支持用户在扩展弹窗中可选开启定时后台自动同步（默认关闭） |
-| `tabs` | API 权限 | 查找当前浏览器已打开的 `mp.weixin.qq.com` 标签页以读取当前登录会话 `token` |
-| `https://mp.weixin.qq.com/*` | 宿主权限 | 仅在你的本地浏览器内直接请求微信公众平台官方接口拉取你自己的后台数据（批量接口优先，避免频繁请求高风控单篇接口） |
-| `cookies` + `https://x.com/*` | 可选权限（按需申请） | 仅在用户首次同步 𝕏 数据时弹窗申请，用于在本地浏览器同源读取当前 `x.com` 会话 Cookie（`ct0` / `twid`）并直连 X GraphQL 接口，绝不上传第三方 |
-| `http://127.0.0.1:8810/*` | 宿主权限 | 可选：当你在本机主动启动本地 Node 镜像服务时，将同步结果静默写入本机 `data/metrics.json` 供 MCP 读取 |
+| `storage` / `unlimitedStorage` | API | Persist multi-platform snapshots, cross-day history, and private experiment notes in `chrome.storage.local` (`c7sDb`) |
+| `alarms` | API | Optional scheduled background sync configured by the user in the extension popup (disabled by default) |
+| `tabs` | API | Detect an open `mp.weixin.qq.com` tab in your browser to reuse your active MP session `token` |
+| `https://mp.weixin.qq.com/*` | Host | Fetch your own WeChat MP batch analytics directly from your browser session (avoids risky per-article detail loops) |
+| `cookies` + `https://x.com/*` | Optional (On-Demand) | Requested only when you click **Sync Now** on 𝕏; reads active `x.com` session cookies (`ct0` / `twid`) for same-origin GraphQL requests |
+| `http://127.0.0.1:8810/*` | Host | Optional: mirrors synced snapshots to your local `data/metrics.json` only if you run the local Node mirror server |
 
 ---
 
-## AI 协作与本地 MCP Server
+## AI Workflow & Local MCP Server
 
-### 方式一：一键「复制给 AI」（零额外环境）
+### Option 1: One-Click "Copy for AI" (Zero Setup)
 
-在扩展看板顶栏点击 **「复制给 AI」**，即可将当前时间范围内的核心指标、四象限分布、近期增量与文章明细整理为高密度 Markdown 文本复制到剪贴板，直接粘贴进网页版 ChatGPT、Claude、DeepSeek 或豆包等大模型即可分析。若已开启隐私模式，敏感金额与粉丝数会自动脱敏。
+Click **Copy for AI** in the dashboard topbar to copy a structured Markdown summary (KPIs, quadrant outliers, cross-day movers, and post breakdown) directly to your clipboard, ready to paste into ChatGPT, Claude, or DeepSeek. Privacy mode automatically redacts revenue and follower totals.
 
-### 方式二：原生本地 MCP Server（Node.js ≥ 22，零第三方依赖）
+### Option 2: Native Stdio MCP Server (Node.js ≥ 22, Zero Dependencies)
 
-[`server/mcp.mjs`](./server/mcp.mjs) 基于 Node.js 原生模块实现标准 **stdio JSON-RPC 2.0 MCP Server**（无需 `npm install`）。在支持 MCP 的客户端（Claude Desktop、Cursor、Codex 等）中加入以下配置：
+[`server/mcp.mjs`](./server/mcp.mjs) implements a standard **stdio JSON-RPC 2.0 MCP Server** using only built-in Node.js modules (no `npm install`). Add this to your MCP client config (Claude Desktop, Cursor, Codex, etc.):
 
 ```json
 {
   "mcpServers": {
     "c7s": {
       "command": "node",
-      "args": ["/你的路径/analytics-hub/server/mcp.mjs"],
+      "args": ["/path/to/c7s/server/mcp.mjs"],
       "env": {
-        "C7S_DATA_FILE": "/你的路径/analytics-hub/data/metrics.json"
+        "C7S_DATA_FILE": "/path/to/c7s/data/metrics.json"
       }
     }
   }
 }
 ```
 
-> **数据文件来源（二选一）**：
-> 1. **纯扩展模式**：在扩展看板右上角点击 **「数据 ▾ → 全量数据备份 (JSON)」** 导出备份文件，并将 `C7S_DATA_FILE` 指向该 JSON 路径；
-> 2. **自动双写模式**：在本地运行 `node server/index.mjs`（监听 `127.0.0.1:8810`），扩展每次同步会自动静默更新 `data/metrics.json`。
+> **How MCP reads your data (pick one)**:
+> 1. **Extension-only**: Export a backup via **Data ▾ → Full Backup (JSON)** in the dashboard and point `C7S_DATA_FILE` to that file;
+> 2. **Live local mirror**: Run `node server/index.mjs` on `127.0.0.1:8810`; every extension sync silently updates `data/metrics.json`.
 
 <details>
-<summary>展开查看完整 MCP 能力清单（7 Tools · 4 Resources · 3 Prompts）</summary>
+<summary>Inspect all MCP capabilities (7 Tools · 4 Resources · 3 Prompts)</summary>
 
-#### 7 个 MCP Tools
+#### 7 MCP Tools
 
-（前 6 个查询类 Tool 均支持可选参数 `platform: "wechat" | "x"`，默认 `"wechat"`）
+(The 6 query tools accept optional `platform: "wechat" | "x"`, defaulting to `"wechat"`.)
 
-| Tool 名称 | 说明 |
+| Tool | Description |
 | :--- | :--- |
-| `get_account_overview` | 获取指定平台（`wechat` / `x`）与时间范围（`all` / `30d` / `7d`）的账号 KPI、收益/深度互动指标、受众画像（含 X 蓝标粉占比与 24h 活跃粉丝）及跨日增量 |
-| `list_articles` | 按平台、时间范围、`postType`（X 形态过滤）、关键词、排序指标（阅读/曝光、完读率、书签、详情展开、互动率、转发率、涨粉率、发布日期）检索内容列表 |
-| `get_quadrant_breakdown` | 公众号按「阅读中位数 × 完读率均值」、𝕏 按「曝光中位数 × 书签率（或互动率）均值」拆分为四个象限 |
-| `get_recent_movers` | 获取较上一同步日阅读/曝光增长的内容列表，支持仅筛选发布超 7 天的长尾起量条目（`longTailOnly`） |
-| `compare_groups` | 基于两组标题/Hook 关键词（`groupAKeywords` / `groupBKeywords`）运行 A/B 流量指标对照 |
-| `get_article_detail` | 按 slug 或标题/Hook 查询单篇详情、全盘均值对比倍率、历史快照曲线、本地备注（可选连读 Markdown 原稿或推文全文 `fullText`） |
-| `save_article_note` | 为指定 `articleSlug` 写入或清空本地实验动作备注（如修改标题、更换封面或 Hook 测试记录） |
+| `get_account_overview` | Account KPIs, monetization/deep analytics, audience quality (including verified & 24h active followers on 𝕏), and cross-day deltas for `all` / `30d` / `7d` |
+| `list_articles` | Search & filter posts/articles by `platform`, `range`, `postType`, keyword, and sort metric (views/impressions, completion, bookmarks, detail expands, engagement, shares, follows, date) |
+| `get_quadrant_breakdown` | Splits WeChat (`Median Views × Avg Completion`) or 𝕏 (`Median Impressions × Avg Bookmark/Engagement Rate`) into 4 quadrants |
+| `get_recent_movers` | Posts/articles growing since the baseline snapshot, with optional `longTailOnly` filter (`> 7 days` old) |
+| `compare_groups` | Objective A/B metric comparison between two title/hook keyword groups (`groupAKeywords` vs `groupBKeywords`) |
+| `get_article_detail` | Single-item inspection with benchmark multipliers, snapshot history, private notes, and optional Markdown draft or tweet `fullText` |
+| `save_article_note` | Save or clear a local experiment note (`articleSlug`, `note`) recording title, thumbnail, or hook changes |
 
-#### 4 个 MCP Resources
+#### 4 MCP Resources
 
-| Resource URI | MIME Type | 说明 |
+| Resource URI | MIME Type | Description |
 | :--- | :--- | :--- |
-| `c7s://wechat/overview` | `application/json` | 公众号账号总览、30 日收益、读者画像与跨日增量快照 |
-| `c7s://wechat/articles` | `application/json` | 全部有效 tracked 公众号文章结构化指标清单 |
-| `c7s://wechat/movers` | `application/json` | 公众号近期阅读增长与长尾起量文章清单 |
-| `c7s://x/overview` | `application/json` | 𝕏 (Twitter) 曝光、书签、作者深度分析与粉丝质量总览 |
+| `c7s://wechat/overview` | `application/json` | WeChat account KPIs, 30D revenue, demographics, and cross-day deltas |
+| `c7s://wechat/articles` | `application/json` | Structured list of all tracked WeChat articles |
+| `c7s://wechat/movers` | `application/json` | Recent WeChat view gainers and long-tail resurfaces |
+| `c7s://x/overview` | `application/json` | 𝕏 impressions, bookmarks, Creator Analytics depth, and follower quality snapshot |
 
-#### 3 个 MCP Prompts
+#### 3 MCP Prompts
 
-| Prompt 名称 | 说明 |
+| Prompt | Description |
 | :--- | :--- |
-| `morning-brief` | 晨间快速概览：汇总昨日新增阅读与互动、长尾起量老文及最新流量主收益与 eCPM |
-| `topic-experiment` | 基于四象限分布与历史标题数据拆解选题与标题表现差异（支持可选 `focus` 参数） |
-| `monthly-review` | 输出近 30 天账号增长、完读率分布、受众画像与收益表现客观复盘 |
+| `morning-brief` | 30-second daily checkup: yesterday's view/impression deltas, long-tail movers, and latest monetization |
+| `topic-experiment` | Compare historical topics and hook/title groups using quadrant distribution (optional `focus` arg) |
+| `monthly-review` | Objective 30-day review covering growth, completion/bookmark trends, audience quality, and revenue |
 
 </details>
 
 ---
 
-## 系统架构
+## Architecture
 
 ```mermaid
 flowchart LR
-  MP["微信公众号后台<br/>mp.weixin.qq.com"] -->|"复用当前登录态<br/>批量官方接口直连"| EXT["c7s 浏览器扩展<br/>extension/ (MV3)"]
-  XCOM["𝕏 (Twitter)<br/>x.com"] -->|"按需授权同源 GraphQL<br/>Timeline + Creator Analytics"| EXT
-  EXT -->|"主存储（无需 Node.js）"| DB[("chrome.storage.local<br/>c7sDb")]
-  DB -->|"跨平台 Overview + 多态看板 / 导出"| UI["extension/dashboard.html"]
-  EXT -.->|"可选静默双写<br/>127.0.0.1:8810"| NODE["本地数据镜像<br/>server/index.mjs -> data/metrics.json"]
+  MP["WeChat MP<br/>mp.weixin.qq.com"] -->|"Reuses active session<br/>Batch APIs first"| EXT["c7s Browser Extension<br/>extension/ (MV3)"]
+  XCOM["𝕏 (Twitter)<br/>x.com"] -->|"On-demand same-origin GraphQL<br/>Timeline + Creator Analytics"| EXT
+  EXT -->|"Primary store (zero Node.js)"| DB[("chrome.storage.local<br/>c7sDb")]
+  DB -->|"Multi-platform Overview & Views"| UI["extension/dashboard.html"]
+  EXT -.->|"Optional local mirror<br/>127.0.0.1:8810"| NODE["Local Mirror<br/>server/index.mjs -> data/metrics.json"]
   NODE -->|"stdio JSON-RPC 2.0"| MCP["MCP Server<br/>server/mcp.mjs"]
   MCP -->|"7 Tools · 4 Resources · 3 Prompts"| AI["Claude / Cursor / Codex"]
 ```
 
-### 目录结构
+### Directory Structure
 
 ```text
-analytics-hub/
-├── extension/          # Chrome / Edge MV3 独立扩展（含 popup、跨平台看板、local-store 与微信/X 同步适配 x-adapter.js）
-├── server/             # 零依赖 Node.js (>=22) 服务端：MCP stdio server (mcp.mjs)、本地镜像 (index.mjs)、存储引擎 (store.mjs)
-├── web/                # 可选本地 Node 服务对应的前端静态页面
-├── tests/              # 零依赖自动化测试与不变量门禁（node --test tests/c7s.test.mjs）
-├── scripts/            # 本地服务启动辅助脚本
-├── docs/assets/        # 品牌矢量标识与自适应主题截图资产
-├── llms.txt            # 面向 AI 工具的标准化项目索引文件
-├── package.json        # Node 运行脚本与工程元信息（zero runtime dependencies）
-└── data/               # 个人本地数据快照目录（已 gitignore，不纳入版本控制）
+c7s/
+├── extension/          # Standalone Chrome / Edge MV3 extension (popup, dashboard, local-store, x-adapter.js)
+├── server/             # Zero-dependency Node.js (>=22) backend: MCP stdio server (mcp.mjs), local mirror (index.mjs), store (store.mjs)
+├── web/                # Frontend dashboard served by the optional local Node mirror
+├── tests/              # Zero-dependency automated test & security invariant gate (node --test tests/c7s.test.mjs)
+├── scripts/            # Local server helper scripts
+├── docs/assets/        # Brand SVGs & adaptive light/dark preview assets
+├── llms.txt            # Standardized project index for AI coding tools
+├── package.json        # Node scripts & project metadata (zero runtime dependencies)
+└── data/               # Personal local snapshot storage (gitignored, never committed)
 ```
 
 ---
 
 <details>
-<summary>进阶选项：启动可选本地 Node.js 镜像服务与关联本地 Markdown 原稿</summary>
+<summary>Advanced: Running the Optional Local Mirror Server & Linking Local Markdown Drafts</summary>
 
-如果你需要在扩展之外持久化 `data/metrics.json` 供本地 MCP 实时读取，或希望将文章数据与本地 `articles/<slug>/article.json` 中的 Markdown 原稿联动分析（供 `get_article_detail(includeContent: true)` 读取），可运行零依赖本地 HTTP 服务（要求 Node.js `>= 22.0.0`）：
+If you want `data/metrics.json` automatically updated outside the extension for live local MCP queries—or want `get_article_detail(includeContent: true)` to pair metrics with local `articles/<slug>/article.json` Markdown drafts—run the zero-dependency server (Node.js `>= 22.0.0`):
 
 ```bash
 node server/index.mjs
-# 默认监听 http://127.0.0.1:8810/
+# Listens on http://127.0.0.1:8810/
 ```
 
-可用环境变量：
-- `C7S_DATA_FILE`（或 `ANALYTICS_DB`）：自定义本地 JSON 数据文件路径，默认为 `data/metrics.json`
-- `ARTICLES_DIR`：自定义本地文章原稿目录，默认为上级工作区下的 `articles/`
-- `ANALYTICS_PORT`：自定义本地 HTTP 镜像端口，默认为 `8810`
+Environment variables:
+- `C7S_DATA_FILE` (or `ANALYTICS_DB`): Path to your JSON metrics file (default: `data/metrics.json`)
+- `ARTICLES_DIR`: Path to local Markdown article drafts (default: parent workspace `articles/`)
+- `ANALYTICS_PORT`: Local HTTP mirror port (default: `8810`)
 
 </details>
 

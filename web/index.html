@@ -55,9 +55,8 @@
         </div>
       </div>
       <button class="btn btn-icon" id="btnPrivacy" title="隐私/录屏模式（隐藏敏感金额与粉丝数）">👁</button>
-      <button class="btn btn-ghost" id="btnDemo">加载示例数据</button>
-      <button class="btn btn-primary" id="btnManual">+ 手动录入</button>
-      <a class="btn btn-ghost" id="btnPlatformLink" href="http://127.0.0.1:8800/?locale=zh-CN" target="_blank" rel="noreferrer">打开 Doocs</a>
+      <button class="btn btn-ghost" id="btnLang" title="Switch Language / 切换中英文">EN</button>
+      <a class="btn btn-ghost" id="btnPlatformLink" href="https://mp.weixin.qq.com/" target="_blank" rel="noreferrer">公众号后台</a>
       <button class="btn btn-icon" id="btnTheme" title="切换浅色/暗色">◐</button>
     </div>
   </header>
@@ -300,45 +299,6 @@
         <button class="btn btn-ghost" id="btnDrawerDone">关闭</button>
       </div>
     </aside>
-  </div>
-
-  <!-- Manual / Quick Ingest Modal -->
-  <div class="modal-backdrop hidden" id="manualModal">
-    <div class="modal">
-      <div class="modal-head">
-        <h3>手动录入文章数据</h3>
-        <button class="btn btn-icon" id="btnCloseModal">✕</button>
-      </div>
-      <form id="manualForm" class="modal-body">
-        <div class="form-row">
-          <label>平台
-            <select name="platform" class="input">
-              <option value="wechat">微信公众号</option>
-            </select>
-          </label>
-          <label>关联本地文章
-            <select name="articleSlug" id="manualArticleSelect" class="input"></select>
-          </label>
-        </div>
-        <div class="form-row">
-          <label>阅读量 <input type="number" name="views" class="input" min="0" value="0" required /></label>
-          <label>点赞 <input type="number" name="likes" class="input" min="0" value="0" /></label>
-          <label>转发 <input type="number" name="shares" class="input" min="0" value="0" /></label>
-        </div>
-        <div class="form-row">
-          <label>留言/评论 <input type="number" name="comments" class="input" min="0" value="0" /></label>
-          <label>涨粉 <input type="number" name="followers" class="input" min="0" value="0" /></label>
-          <label>完读率 (0~100%) <input type="number" name="completionPct" class="input" min="0" max="100" step="0.1" value="0" /></label>
-        </div>
-        <div class="form-row">
-          <label>收益 (元) <input type="number" name="revenue" class="input" min="0" step="0.01" value="0" /></label>
-        </div>
-        <div class="modal-foot">
-          <button type="button" class="btn btn-ghost" id="btnCancelModal">取消</button>
-          <button type="submit" class="btn btn-primary">保存快照</button>
-        </div>
-      </form>
-    </div>
   </div>
 
   <div class="tooltip hidden" id="chartTooltip"></div>
