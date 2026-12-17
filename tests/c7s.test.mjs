@@ -675,5 +675,11 @@ describe('6. X Adapter Parsers & Multi-Platform Unified Store', () => {
       capped.map(i => i.postType).filter(pt => pt !== 'reply').length,
       3,
     )
+
+    // P0 regression guard: dashboard Sync Now must dispatch SYNC_X on X tab with optional permissions
+    const dashSrc = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
+    assert.match(dashSrc, /if\s*\(state\.platform\s*===\s*'x'\)/)
+    assert.match(dashSrc, /chrome\.permissions\.request\(\{\s*permissions:\s*\['cookies'\],\s*origins:\s*\['https:\/\/x\.com\/\*'\]/)
+    assert.match(dashSrc, /chrome\.runtime\.sendMessage\(\{\s*type:\s*'SYNC_X'\s*\}\)/)
   })
 })

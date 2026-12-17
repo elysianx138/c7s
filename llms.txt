@@ -51,5 +51,5 @@ When a user asks you to download, install, or configure `c7s`, execute these ste
 
 ## Optional
 
-- [package.json](./package.json): Repository metadata (`v1.1.0`) and optional Node HTTP startup scripts (`start`, `start:bg`, `start:no-browser`).
+- [package.json](./package.json): Repository metadata (`v1.1.1`) and optional Node HTTP startup scripts (`start`, `start:bg`, `start:no-browser`).
 - [web/index.html](./web/index.html): Static frontend served by the optional local Node server (`server/index.mjs`).

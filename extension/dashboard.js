@@ -2449,19 +2449,50 @@ document.addEventListener('visibilitychange', () => {
   }
 })
 
-// Extension-native Sync Now button
+// Extension-native Sync Now button (dispatches WeChat, X with progressive permission, or both on Overview)
 const btnSyncNow = $('#btnSyncNow')
 if (btnSyncNow) {
   btnSyncNow.addEventListener('click', async () => {
     btnSyncNow.disabled = true
     btnSyncNow.textContent = t('同步中…', 'Syncing…')
     try {
-      const res = await chrome.runtime.sendMessage({ type: 'SYNC_NOW' })
-      if (res?.ok) {
-        await fetchDashboard({ force: true })
+      if (state.platform === 'x') {
+        const hasPerm = await chrome.permissions.contains({ permissions: ['cookies'], origins: ['https://x.com/*'] })
+        if (!hasPerm) {
+          const granted = await chrome.permissions.request({ permissions: ['cookies'], origins: ['https://x.com/*'] })
+          if (!granted) {
+            alert(t('未授予 x.com 访问权限，无法读取当前浏览器的 X 登录态。', 'Permission to access x.com was denied. Cannot read your local X session.'))
+            return
+          }
+        }
+        const res = await chrome.runtime.sendMessage({ type: 'SYNC_X' })
+        if (res?.ok) {
+          await fetchDashboard({ force: true })
+        }
+        else if (res?.message) {
+          alert(res.message)
+        }
       }
-      else if (res?.message) {
-        alert(res.message)
+      else if (state.platform === 'overview') {
+        const hasX = await chrome.permissions.contains({ permissions: ['cookies'], origins: ['https://x.com/*'] })
+        const [wxRes, xRes] = await Promise.all([
+          chrome.runtime.sendMessage({ type: 'SYNC_NOW' }),
+          hasX ? chrome.runtime.sendMessage({ type: 'SYNC_X' }) : Promise.resolve(null),
+        ])
+        await fetchDashboard({ force: true })
+        if (!wxRes?.ok && (!xRes || !xRes.ok)) {
+          const msg = [wxRes?.message, xRes?.message].filter(Boolean).join('\n')
+          if (msg) alert(msg)
+        }
+      }
+      else {
+        const res = await chrome.runtime.sendMessage({ type: 'SYNC_NOW' })
+        if (res?.ok) {
+          await fetchDashboard({ force: true })
+        }
+        else if (res?.message) {
+          alert(res.message)
+        }
       }
     }
     finally {
