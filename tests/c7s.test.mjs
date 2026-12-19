@@ -831,7 +831,10 @@ describe('Web dashboard consent', () => {
     const msg = { type: 'C7S_VIEW', platform: 'wechat' }
     const db = {
       snapshots: [{ articleSlug: 'fixture', platform: 'wechat', capturedAt: new Date().toISOString(),
-        title: 'fixture', fullText: 'private', url: 'private', metrics: { views: 42 } }],
+        title: 'fixture', fullText: 'private', url: 'private', metrics: { views: 42, extra: 'private' } }],
+      syncLogs: [{ accepted: 1, extra: 'private' }],
+      audienceByPlatform: { wechat: { extra: 'private', genders: [{ label: 'test', extra: 'private' }] } },
+      revenueByPlatform: { wechat: { daily: [{ amount: 2, extra: 'private' }], extra: 'private' } },
       notesBySlug: { fixture: 'private' },
     }
     const previous = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
@@ -853,6 +856,8 @@ describe('Web dashboard consent', () => {
     }
     const data = await answerDashboard(msg, sender)
     assert.equal(data.kpi.totalViews, 42)
+    assert.equal(data.revenue.daily[0].amount, 2)
+    assert.equal(data.audience.genders[0].label, 'test')
     assert.doesNotMatch(JSON.stringify(data), /private/)
     allowed = false
     assert.equal(await answerDashboard(msg, sender), null)

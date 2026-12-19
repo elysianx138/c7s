@@ -14,6 +14,37 @@ export function demoPlatform(raw) {
   return /^#c7s-sync-(wechat|x|overview|view)-[0-9]+$/.exec(new URL(raw).hash)?.[1] ?? null
 }
 
+// Imported backups can include extra fields. Never forward their nested objects.
+function fields(row, names) {
+  return Object.fromEntries(names.filter(name =>
+    ['string', 'number', 'boolean'].includes(typeof row?.[name])
+  ).map(name => [name, row[name]]))
+}
+
+function webSummary(view) {
+  for (const article of view.articles) {
+    delete article.note
+    delete article.fullText
+    for (const [key, item] of Object.entries(article.platforms)) {
+      article.platforms[key] = fields(item, ['publishedAt', 'capturedAt'])
+    }
+  }
+  const { audience, revenue } = view
+  if (audience) {
+    view.audience = fields(audience, ['capturedAt', 'totalFollowers', 'netGain30d', 'handle',
+      'following', 'isBlueVerified', 'totalPosts', 'verifiedFollowers', 'activeFollowers24h'])
+    for (const name of ['genders', 'ages', 'provinces']) {
+      view.audience[name] = (audience[name] || []).map(row => fields(row, ['label', 'count', 'ratio']))
+    }
+  }
+  if (revenue) {
+    view.revenue = fields(revenue, ['enabled', 'capturedAt', 'total30d', 'exposureCount', 'clickCount', 'ecpm'])
+    view.revenue.daily = (revenue.daily || []).map(row => fields(row, ['date', 'amount', 'exposureCount', 'clickCount', 'ecpm']))
+  }
+  view.syncLogs = view.syncLogs.map(row => fields(row, ['id', 'capturedAt', 'platform', 'source', 'accepted']))
+  return view
+}
+
 // Read-only. No direct access to credentials, sync commands, backups or notes.
 export async function answerDashboard(message, sender) {
   if (sender.id || sender.frameId !== 0 || !sender.tab || message?.type !== 'C7S_VIEW') return null
@@ -23,13 +54,7 @@ export async function answerDashboard(message, sender) {
   const key = 'c7sView:' + origin
   if ((await chrome.storage.local.get(key))[key] !== true) return null
   const view = await getLocalDashboardSummary({ platform: message.platform })
-  for (const article of view.articles) {
-    delete article.note
-    delete article.fullText
-    for (const item of Object.values(article.platforms)) delete item.url
-  }
-  if (view.revenue) delete view.revenue.note
-  return (await chrome.storage.local.get(key))[key] === true ? view : null
+  return (await chrome.storage.local.get(key))[key] === true ? webSummary(view) : null
 }
 
 export async function handleDemoNavigation(id, change, tab) {
