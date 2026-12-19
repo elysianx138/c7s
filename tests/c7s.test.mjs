@@ -80,6 +80,8 @@ describe('1. Syntax, JSON & Zero-Dependency Parity', () => {
       'extension/background.js',
       'extension/dashboard.js',
       'web/app.js',
+      'extension/dashboard-source.js',
+      'web/dashboard-source.js',
     ]
     for (const rel of files) {
       execFileSync(process.execPath, ['--check', join(repoRoot, rel)], { stdio: 'pipe' })
@@ -675,11 +677,219 @@ describe('6. X Adapter Parsers & Multi-Platform Unified Store', () => {
       capped.map(i => i.postType).filter(pt => pt !== 'reply').length,
       3,
     )
+  })
+})
 
-    // P0 regression guard: dashboard Sync Now must dispatch SYNC_X on X tab with optional permissions
-    const dashSrc = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
-    assert.match(dashSrc, /if\s*\(state\.platform\s*===\s*'x'\)/)
-    assert.match(dashSrc, /chrome\.permissions\.request\(\{\s*permissions:\s*\['cookies'\],\s*origins:\s*\['https:\/\/x\.com\/\*'\]/)
-    assert.match(dashSrc, /chrome\.runtime\.sendMessage\(\{\s*type:\s*'SYNC_X'\s*\}\)/)
+describe('Shared dashboard and data sources', () => {
+  it('ships matching views with no direct platform or HTTP calls', () => {
+    execFileSync(process.execPath, [join(repoRoot, 'scripts/build-web.mjs'), '--check'])
+    const ui = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
+    assert.doesNotMatch(ui, /chrome\.|\bfetch\(|local-store\.js/)
+    assert.match(ui, /source\.sync\(state\.platform, \$\('#includeX'\)\.checked\)/)
+  })
+
+  it('routes sync by platform and requests X access only on explicit X sync', async t => {
+    const { source } = await import('../extension/dashboard-source.js')
+    let granted = false
+    let requests = 0
+    let listener
+    const messages = []
+    const access = { permissions: ['cookies'], origins: ['https://x.com/*'] }
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, 'chrome', previous)
+      else delete globalThis.chrome
+    })
+    globalThis.chrome = {
+      permissions: {
+        contains: async args => { assert.deepEqual(args, access); return granted },
+        request: async args => { assert.deepEqual(args, access); return ++requests === 2 },
+      },
+      runtime: {
+        sendMessage: async ({ type }) => { messages.push(type); return { ok: true } },
+        onMessage: { addListener: fn => { listener = fn } },
+      },
+    }
+    await source.sync('wechat')
+    await source.sync('overview')
+    assert.equal(requests, 0)
+    assert.equal((await source.sync('x')).denied, true)
+    assert.deepEqual(messages, ['SYNC_NOW', 'SYNC_NOW'])
+    assert.equal((await source.sync('x')).refresh, true)
+    granted = true
+    await source.sync('overview')
+    assert.deepEqual(messages.slice(2), ['SYNC_X', 'SYNC_NOW'])
+    await source.sync('overview', true)
+    await source.sync('x')
+    assert.equal(requests, 2)
+    assert.deepEqual(messages.slice(4), ['SYNC_NOW', 'SYNC_X', 'SYNC_X'])
+    globalThis.chrome.runtime.sendMessage = async ({ type }) => type === 'SYNC_X'
+      ? { ok: false, message: 'X expired' } : { ok: true }
+    assert.equal((await source.sync('overview')).message, '')
+    const partial = await source.sync('overview', true)
+    assert.equal(partial.refresh, true)
+    assert.match(partial.message, /公众号同步成功.*\n.*X expired/)
+    globalThis.chrome.runtime.sendMessage = async ({ type }) => {
+      if (type === 'SYNC_NOW') throw new Error('wechat offline')
+      return { ok: true }
+    }
+    const reverse = await source.sync('overview', true)
+    assert.equal(reverse.refresh, true)
+    assert.match(reverse.message, /wechat offline.*\nX同步成功/)
+    globalThis.chrome.runtime.sendMessage = async () => ({ ok: false })
+    assert.equal((await source.sync('overview', true)).refresh, false)
+    let updates = 0
+    source.onUpdate(() => updates++)
+    listener({ type: 'OTHER' })
+    listener({ type: 'C7S_DATA_UPDATED' })
+    assert.equal(updates, 1)
+  })
+
+  it('uses the mirror API for the web dashboard, notes and backups', async t => {
+    const { source } = await import('../web/dashboard-source.js')
+    assert.equal(source.sync, undefined)
+    assert.equal(source.importData, undefined)
+    const fetch = t.mock.method(globalThis, 'fetch', async path => Response.json({ path }))
+    assert.deepEqual(await source.getDashboard({ platform: 'x' }), { path: '/api/dashboard?platform=x' })
+    const note = { articleSlug: 'a1', note: 'test' }
+    await source.saveNote(note)
+    const [url, options] = fetch.mock.calls[1].arguments
+    assert.equal(url, '/api/note')
+    assert.equal(options.method, 'POST')
+    assert.deepEqual(JSON.parse(options.body), note)
+    assert.deepEqual(await source.exportData(), { path: '/api/export' })
+    fetch.mock.mockImplementationOnce(async () => new Response(null, { status: 500 }))
+    await assert.rejects(source.exportData(), /HTTP 500/)
+  })
+})
+
+describe('GitHub Pages public demo', () => {
+  it('ships no real data and supports offline demo and opt-in web connection', async t => {
+    const out = mkdtempSync(join(tmpdir(), 'c7s-pages-'))
+    t.after(() => rmSync(out, { recursive: true, force: true }))
+    execFileSync(process.execPath, [join(repoRoot, 'scripts/build-pages.mjs'), out])
+    assert.deepEqual(readdirSync(out).sort(), [
+      '.nojekyll', 'app.js', 'dashboard-source.js', 'dashboard-summary.js', 'index.html', 'styles.css',
+    ])
+    for (const name of readdirSync(out)) {
+      const text = readFileSync(join(out, name), 'utf8')
+      assert.doesNotMatch(text, /chrome\.(?:storage|cookies|tabs|permissions)|\bfetch\(|127\.0\.1|local-store\.js/)
+    }
+    const html = readFileSync(join(out, 'index.html'), 'utf8')
+    assert.match(html, /示例数据/)
+    assert.match(html, /id="btnMcp"/)
+    assert.match(html, /id="connectOnly"/)
+    assert.match(html, /id="demoSync"[^>]*>.*立即同步/)
+    assert.match(html, /<dialog id="syncGuide"/)
+    assert.match(html, /app\.js\?v=[a-f0-9]{12}/)
+    const { source } = await import('../scripts/demo-source.js')
+    assert.ok(source.exportData().snapshots.every(s => s.source === 'demo'))
+    for (const platform of ['wechat', 'x']) {
+      const summary = await source.getDashboard({ platform })
+      assert.equal(summary.articles.length, 24)
+      assert.ok(summary.deltas.movers.some(row => row.isLongTail))
+      assert.ok(summary.articles.every(row => row.platforms[platform]))
+    }
+  })
+})
+
+describe('Demo navigation to extension confirmation', () => {
+  it('accepts only c7s demo routes and explicit platform choices', async () => {
+    const { demoPlatform } = await import('../extension/demo-handoff.js')
+    const hash = '#c7s-sync-x-1234'
+    for (const path of ['http://127.0.0.1:8817/', 'https://eidooc.com/c7s/']) {
+      assert.equal(demoPlatform(path + hash), 'x')
+      assert.equal(demoPlatform(path + '#c7s-sync-unknown-1'), null)
+    }
+    for (const path of ['https://eidooc.com/', 'https://eidooc.com.example.org/c7s/', 'http://127.0.0.1:8810/', 'http://eidooc.com/c7s/']) {
+      assert.equal(demoPlatform(path + hash), null)
+    }
+  })
+
+  it('opens only a local confirmation and ignores stale or background tabs', async t => {
+    const { handleDemoNavigation } = await import('../extension/demo-handoff.js')
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, 'chrome', previous)
+      else delete globalThis.chrome
+    })
+    const url = 'http://127.0.0.1:8817/#c7s-sync-wechat-1234'
+    const current = { active: true, url }
+    const updates = []
+    globalThis.chrome = {
+      runtime: { getURL: path => 'local/' + path },
+      windows: { create: async popup => updates.push(popup.url) },
+      tabs: { get: async () => current, update: async (id, tab) => updates.push([id, tab.url]) },
+    }
+    await handleDemoNavigation(1, { url }, current)
+    await handleDemoNavigation(2, { url }, { active: false })
+    current.url = 'about:blank'
+    await handleDemoNavigation(3, { url }, current)
+    assert.equal(updates.length, 2)
+    assert.equal(updates[0][0], 1)
+    assert.match(new URL(updates[0][1]).hash, /^#c7s-wait-/)
+    assert.match(updates[1], /^local\/connect\.html\?tab=1&platform=wechat&/)
+  })
+})
+
+describe('Web dashboard consent', () => {
+  it('restricts external messages to dashboard sites without adding host access', () => {
+    const manifest = JSON.parse(readFileSync(join(extensionDir, 'manifest.json'), 'utf8'))
+    assert.deepEqual(manifest.externally_connectable, {
+      matches: ['http://127.0.0.1/*', 'https://eidooc.com/c7s/*'],
+    })
+  })
+
+  it('checks the top-level sender, read operation, origin grant and revocation', async t => {
+    const { answerDashboard } = await import('../extension/demo-handoff.js')
+    const origin = 'https://eidooc.com'
+    const url = origin + '/c7s/'
+    const sender = { origin, url, frameId: 0, tab: { url } }
+    const msg = { type: 'C7S_VIEW', platform: 'wechat' }
+    const db = {
+      snapshots: [{ articleSlug: 'fixture', platform: 'wechat', capturedAt: new Date().toISOString(),
+        title: 'fixture', fullText: 'private', url: 'private', metrics: { views: 42, extra: 'private' } }],
+      syncLogs: [{ accepted: 1, extra: 'private' }],
+      audienceByPlatform: { wechat: { extra: 'private', genders: [{ label: 'test', extra: 'private' }] } },
+      revenueByPlatform: { wechat: { daily: [{ amount: 2, extra: 'private' }], extra: 'private' } },
+      notesBySlug: { fixture: 'private' },
+    }
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, 'chrome', previous)
+      else delete globalThis.chrome
+    })
+    let allowed = false
+    globalThis.chrome = { storage: { local: { get: async () => ({
+      c7sDb: db, token: 'private', ['c7sView:' + origin]: allowed,
+    }) } } }
+    assert.equal(await answerDashboard(msg, sender), null)
+    allowed = true
+    for (const change of [{ frameId: 1 }, { id: 'other' }, { origin: 'null' }, { url: origin + '/blog' }, { tab: { url: origin } }]) {
+      assert.equal(await answerDashboard(msg, { ...sender, ...change }), null)
+    }
+    for (const type of ['SYNC_NOW', 'GET_STATUS', 'SYNC_X', 'SET_SCHEDULE']) {
+      assert.equal(await answerDashboard({ ...msg, type }, sender), null)
+    }
+    const data = await answerDashboard(msg, sender)
+    assert.equal(data.kpi.totalViews, 42)
+    assert.equal(data.revenue.daily[0].amount, 2)
+    assert.equal(data.audience.genders[0].label, 'test')
+    assert.doesNotMatch(JSON.stringify(data), /private/)
+    const nested = { note: 'private' }
+    db.snapshots[0].capturedAt = '2026-01-01T12:00:00Z'
+    db.snapshots.push({ ...db.snapshots[0], capturedAt: '2026-01-02T12:00:00Z',
+      title: nested, postType: nested, authorHandle: nested, metrics: { views: 60 } })
+    db.updatedAt = nested
+    db.revenueByPlatform.wechat.daily[0].date = nested
+    db.audienceByPlatform.wechat.netGain30d = nested
+    const malformed = await answerDashboard(msg, sender)
+    assert.equal(malformed.articles[0].title, '')
+    assert.equal(malformed.deltas.movers[0].title, '')
+    assert.equal(malformed.deltas.movers[0].viewsDelta, 18)
+    assert.equal(malformed.deltas.latestRevenueDay.date, '')
+    assert.doesNotMatch(JSON.stringify(malformed), /private/)
+    allowed = false
+    assert.equal(await answerDashboard(msg, sender), null)
   })
 })

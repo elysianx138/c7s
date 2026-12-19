@@ -199,6 +199,12 @@ flowchart LR
   MCP -->|"7 Tools · 4 Resources · 3 Prompts"| AI["Claude / Cursor / Codex"]
 ```
 
+### 看板开发
+
+两端共用 `extension/dashboard.html`、`extension/dashboard.js` 和 `extension/dashboard.css`。修改后运行 `npm run build:web` 更新 `web/index.html`、`web/app.js` 和 `web/styles.css`，全量测试会检查这些生成文件是否同步。直接加载扩展无需构建。
+
+两端各自维护 `dashboard-source.js`，构建不会覆盖它。适配器提供 `getDashboard({ platform })`、`saveNote({ articleSlug, note })` 和 `exportData()`。扩展额外提供 `sync(platform)`、`importData(json)` 和 `onUpdate(refresh)`。Web 端仍通过本地镜像 API 读取数据。
+
 ### 目录结构
 
 ```text
@@ -238,3 +244,11 @@ node server/index.mjs
 ## License
 
 [MIT](./LICENSE)
+
+### GitHub Pages 演示站
+
+运行 `npm run build:pages` 生成 `pages-dist/`。只发布该目录中的静态文件到独立的 `gh-pages` 分支。未连接时展示虚构数据，示例备注刷新后清空。
+
+网页端在本地预览时需使用 `http://127.0.0.1:8817/`，线上入口是 `https://eidooc.com/c7s/`。点击「已有数据？连接」后在扩展窗口授权，或选择「立即同步」确认采集。再次访问时，同一浏览器配置中的网页会自动读取本地摘要。网页保存扩展 ID，扩展保存针对当前来源的授权。使用插件的「撤销网页授权」可撤销所有网页连接。仅在信任整个来源和其部署方时授权，同域不同路径并非浏览器安全隔离边界。
+
+扩展通过 `externally_connectable` 只接受顶层看板页的只读摘要请求，含标题、历史指标、粉丝画像和收益。网页无法通过此接口触发采集、更改备注、读登录凭证或完整备份。原文链接、私有备注和 JSON 备份仍通过插件本地看板使用。点击网页顶栏「MCP → 复制给 AI 配置」，把指令发给能操作本机的 AI 助手，由它定位项目、配置客户端并验证连接。

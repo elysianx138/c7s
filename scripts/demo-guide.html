@@ -1,0 +1,34 @@
+<section class="demo-guide hidden">
+  <strong><span lang="zh">查看我的数据</span><span lang="en">See my data</span></strong>
+  <div class="demo-steps">
+    <a href="https://microsoftedge.microsoft.com/addons/search/c7s?hl=zh-CN" target="_blank" rel="noreferrer"><span lang="zh">① 安装 c7s</span><span lang="en">① Install c7s</span> ↗</a>
+    <span aria-hidden="true">→</span>
+    <a id="demoLogin" target="_blank" rel="noreferrer"></a>
+    <span aria-hidden="true">→</span>
+    <button class="btn" id="connectOnly"><span lang="zh">已有数据？连接</span><span lang="en">Connect existing data</span></button>
+    <button class="btn btn-primary" id="demoSync" aria-haspopup="dialog"><span lang="zh">立即同步</span><span lang="en">Sync Now</span></button>
+  </div>
+</section>
+<dialog id="syncGuide" class="demo-guide" aria-labelledby="guideTitle">
+  <form method="dialog"><button class="btn" aria-label="关闭 / Close">×</button></form>
+  <h2 id="guideTitle"><span lang="zh">未连接到 c7s</span><span lang="en">Could not connect to c7s</span></h2>
+  <ol>
+    <li><span lang="zh">在浏览器工具栏点「扩展」→ c7s</span><span lang="en">Toolbar → Extensions → c7s</span></li>
+    <li><span lang="zh">点击「打开数据看板」</span><span lang="en">Click 打开数据看板 (Open dashboard)</span></li>
+    <li id="guidePlatform"></li>
+  </ol>
+  <p><span lang="zh">开发者模式？先刷新扩展，再重试。</span><span lang="en">Reload the unpacked extension and retry.</span></p>
+  <a href="https://microsoftedge.microsoft.com/addons/search/c7s?hl=zh-CN" target="_blank" rel="noreferrer"><span lang="zh">去 Edge 商店安装 c7s ↗</span><span lang="en">Install c7s from Edge Add-ons ↗</span></a>
+</dialog>
+
+<dialog id="mcpGuide" class="demo-guide" aria-labelledby="mcpTitle">
+  <form method="dialog"><button class="btn" aria-label="关闭 / Close">×</button></form>
+  <h2 id="mcpTitle"><span lang="zh">让 AI 配置 MCP</span><span lang="en">Set up MCP with AI</span></h2>
+  <p lang="zh">把指令发给能操作本机的 AI 助手，如 Codex 或 Claude Code。</p>
+  <p lang="en">Paste the instructions into a local coding agent such as Codex or Claude Code.</p>
+  <button class="btn btn-primary" id="mcpCopy"><span lang="zh">复制给 AI 配置</span><span lang="en">Copy setup prompt</span></button>
+  <p role="status" id="mcpStatus"></p>
+  <textarea id="mcpFallback" aria-label="AI 配置指令 / Setup prompt" readonly hidden rows="6"></textarea>
+  <p lang="zh">连接后试着问「最近哪些老文章又有了阅读？」</p>
+  <p lang="en">Once connected, ask which older posts are gaining views.</p>
+</dialog>

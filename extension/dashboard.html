@@ -53,13 +53,14 @@
           <button class="menu-item" id="btnExportCsv">导出明细表格 (CSV)</button>
           <button class="menu-item" id="btnExportMd">导出复盘摘要 (Markdown)</button>
           <button class="menu-item" id="btnExportJson">全量数据备份 (JSON)</button>
-          <button class="menu-item" id="btnImportJson" style="border-top:1px solid var(--border);margin-top:4px;padding-top:10px">导入 JSON 备份恢复…</button>
+          <button class="menu-item hidden" id="btnImportJson" style="border-top:1px solid var(--border);margin-top:4px;padding-top:10px">导入 JSON 备份恢复…</button>
         </div>
         <input type="file" id="importJsonInput" accept=".json,application/json" hidden />
       </div>
       <button class="btn btn-icon" id="btnPrivacy" title="隐私/录屏模式（隐藏敏感金额与粉丝数）">👁</button>
       <button class="btn btn-ghost" id="btnLang" title="Switch Language / 切换中英文">EN</button>
-      <button class="btn btn-primary" id="btnSyncNow">立即同步</button>
+      <label id="syncScope" class="hidden"><input type="checkbox" id="includeX"> <span id="includeXLabel">同时同步 X</span></label>
+      <button class="btn btn-primary hidden" id="btnSyncNow">立即同步</button>
       <a class="btn btn-ghost" id="btnPlatformLink" href="https://mp.weixin.qq.com/" target="_blank" rel="noreferrer">公众号后台</a>
       <button class="btn btn-icon" id="btnTheme" title="切换浅色/暗色">◐</button>
     </div>

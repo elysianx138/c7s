@@ -19,6 +19,9 @@
   "optional_host_permissions": [
     "https://x.com/*"
   ],
+  "externally_connectable": {
+    "matches": ["http://127.0.0.1/*", "https://eidooc.com/c7s/*"]
+  },
   "background": {
     "service_worker": "background.js",
     "type": "module"
