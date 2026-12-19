@@ -18,9 +18,9 @@ const titles = [
   '我给自己的插件加上了隐私模式', '做产品之前，我先画了一张草图',
   '如何在本地备份创作数据', '从零搭建个人博客的第一周',
 ]
-const distribution = values => Object.entries(values).map(([label, count]) => ({ label, count, ratio: count / 3200 }))
+const distribution = values => Object.entries(values).map(([label, count]) => ({ label, count, ratio: count / 268 }))
 const daily = Array.from({ length: 30 }, (_, i) => ({
-  date: date(29 - i), amount: (425 + i * 71 % 650 + (i % 6) * 193) / 100, exposureCount: 960 + i * 439 % 3100,
+  date: date(29 - i), amount: (4 + i * 17 % 37 + (i % 6) * 9) / 100, exposureCount: 32 + i * 41 % 120,
 }))
 const exposureCount = daily.reduce((n, d) => n + d.exposureCount, 0)
 const total30d = daily.reduce((n, d) => n + d.amount, 0)
@@ -28,31 +28,31 @@ const db = {
   version: 2, updatedAt: iso(0), snapshots: [], syncLogs: [], notesBySlug: {}, bindings: {},
   audienceByPlatform: {
     wechat: {
-      capturedAt: iso(0), totalFollowers: 3200, netGain30d: 185,
-      genders: distribution({ 男: 1830, 女: 1350, 未知: 20 }),
-      ages: distribution({ '18-25': 650, '26-35': 1520, '36-45': 820, '46-60': 210 }),
-      provinces: distribution({ 广东: 920, 浙江: 730, 北京: 650, 上海: 510, 江苏: 390 }),
+      capturedAt: iso(0), totalFollowers: 268, netGain30d: 19,
+      genders: distribution({ 男: 146, 女: 120, 未知: 2 }),
+      ages: distribution({ '18-25': 53, '26-35': 132, '36-45': 64, '46-60': 19 }),
+      provinces: distribution({ 广东: 76, 浙江: 53, 北京: 48, 上海: 41, 江苏: 50 }),
     },
-    x: { capturedAt: iso(0), totalFollowers: 1280, following: 273, handle: 'c7s_demo', verifiedFollowers: 136, activeFollowers: 342 },
+    x: { capturedAt: iso(0), totalFollowers: 182, following: 93, handle: 'c7s_demo', verifiedFollowers: 14, activeFollowers: 38 },
   },
-  revenueByPlatform: { wechat: { daily, exposureCount, total30d, ecpm: total30d * 1000 / exposureCount } },
+  revenueByPlatform: { wechat: { enabled: true, daily, exposureCount, total30d, ecpm: total30d * 1000 / exposureCount } },
 }
 
 for (const platform of ['wechat', 'x']) {
   const x = platform === 'x'
   titles.forEach((title, i) => {
     const age = 1 + i * 2
-    const peak = 1300 + (i * (x ? 3251 : 2273) + 1969) % 9800
+    const peak = i === (x ? 4 : 6) ? 1860 : 48 + (i * (x ? 173 : 97) + 103) % 425
     const postType = x ? ['original', 'thread', 'original', 'quote', 'reply'][i % 5] : ''
     for (let day = Math.min(13, age); day >= 0; day--) {
-      const views = Math.round(peak * (1 - 0.68 * Math.exp((day - age) / 2)) - day * 3) + (i === 8 && !day ? 1245 : 0)
+      const views = Math.round(peak * (1 - 0.68 * Math.exp((day - age) / 2)) - day) + (i === 8 && !day ? 71 : 0)
       const count = rate => Math.floor(views * rate)
       const metrics = {
         views, likes: count(0.013 + i % 7 / 450), comments: count(0.003), shares: count(0.006),
-        followers: count(0.001 + i % 4 / 1200),
+        followers: count(0.002 + i % 4 / 460),
         ...(x ? { bookmarks: count(0.009), detailExpands: count(0.074), profileVisits: count(0.024),
           urlClicks: count(0.008), engagements: count(0.15), reposts: count(0.005), quotes: count(0.001) }
-          : { completionRate: (32 + i * 19 % 52) / 100 }),
+          : { completionRate: (17 + i * 19 % 49) / 100 }),
       }
       db.snapshots.push({
         source: 'demo', platform, articleSlug: 'demo-' + platform + '-' + i, platformArticleId: String(i + 1),
