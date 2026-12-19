@@ -21,25 +21,43 @@ function fields(row, names) {
   ).map(name => [name, row[name]]))
 }
 
+const textValue = value => typeof value === 'string' ? value : ''
+const rows = value => Array.isArray(value) ? value : []
+
 function webSummary(view) {
-  for (const article of view.articles) {
-    delete article.note
-    delete article.fullText
-    for (const [key, item] of Object.entries(article.platforms)) {
-      article.platforms[key] = fields(item, ['publishedAt', 'capturedAt'])
-    }
-  }
+  view.updatedAt = textValue(view.updatedAt)
+  view.articles = view.articles.map(article => ({
+    slug: textValue(article.slug),
+    title: textValue(article.title),
+    updatedAt: textValue(article.updatedAt),
+    postType: textValue(article.postType),
+    authorHandle: textValue(article.authorHandle),
+    ...fields(article, ['isLocal', 'wordCount', 'imageCount', 'hasMedia', 'hasLink',
+      'interactions', 'interactionRate', 'viewsDelta', 'interactionsDelta']),
+    totals: article.totals,
+    history: article.history,
+    platforms: {
+      [view.platform]: fields(article.platforms[view.platform], ['publishedAt', 'capturedAt']),
+    },
+  }))
+  view.deltas.movers = view.deltas.movers.map(row => ({
+    slug: textValue(row.slug), title: textValue(row.title), publishedAt: textValue(row.publishedAt),
+    ...fields(row, ['views', 'viewsDelta', 'isLongTail']),
+  }))
+  const latest = view.deltas.latestRevenueDay
+  if (latest) latest.date = textValue(latest.date)
+  if (!Number.isFinite(view.kpi.totalFollowers)) view.kpi.totalFollowers = 0
   const { audience, revenue } = view
   if (audience) {
     view.audience = fields(audience, ['capturedAt', 'totalFollowers', 'netGain30d', 'handle',
       'following', 'isBlueVerified', 'totalPosts', 'verifiedFollowers', 'activeFollowers24h'])
     for (const name of ['genders', 'ages', 'provinces']) {
-      view.audience[name] = (audience[name] || []).map(row => fields(row, ['label', 'count', 'ratio']))
+      view.audience[name] = rows(audience[name]).map(row => fields(row, ['label', 'count', 'ratio']))
     }
   }
   if (revenue) {
     view.revenue = fields(revenue, ['enabled', 'capturedAt', 'total30d', 'exposureCount', 'clickCount', 'ecpm'])
-    view.revenue.daily = (revenue.daily || []).map(row => fields(row, ['date', 'amount', 'exposureCount', 'clickCount', 'ecpm']))
+    view.revenue.daily = rows(revenue.daily).map(row => fields(row, ['date', 'amount', 'exposureCount', 'clickCount', 'ecpm']))
   }
   view.syncLogs = view.syncLogs.map(row => fields(row, ['id', 'capturedAt', 'platform', 'source', 'accepted']))
   return view

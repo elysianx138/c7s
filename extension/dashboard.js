@@ -1402,6 +1402,8 @@ function renderXFormatDistribution(scoped) {
 function applyPlatformChrome() {
   const p = state.platform
   const isOverview = p === 'overview'
+  $('#syncScope').classList.toggle('hidden', !isOverview || !state.hasXAccess)
+  if (!isOverview) $('#includeX').checked = false
   const isX = p === 'x'
 
   $('#platformTabs')?.querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el.dataset.platform === p))
@@ -1870,6 +1872,7 @@ const STATIC_I18N = [
   ['#btnExportJson', '全量数据备份 (JSON)', 'Full Backup (JSON)'],
   ['#btnImportJson', '导入 JSON 备份恢复…', 'Restore JSON Backup…'],
   ['#btnSyncNow', '立即同步', 'Sync Now'],
+  ['#includeXLabel', '同时同步 X', 'Also sync X'],
   ['#trendTabs [data-trend="revenue"]', '收益与曝光', 'Revenue & Ads'],
   ['#trendTabs [data-trend="views"]', '阅读趋势', 'Views Trend'],
   ['#rankTabs [data-rank="top"]', '总排行', 'Top'],
@@ -2459,11 +2462,18 @@ document.addEventListener('visibilitychange', () => {
 })
 
 const btnSyncNow = $('#btnSyncNow')
+if (source.hasXAccess) {
+  source.hasXAccess().then(granted => {
+    state.hasXAccess = granted
+    $('#syncScope').classList.toggle('hidden', state.platform !== 'overview' || !granted)
+  })
+}
 btnSyncNow?.addEventListener('click', async () => {
   btnSyncNow.disabled = true
   btnSyncNow.textContent = t('同步中…', 'Syncing…')
   try {
-    const result = await source.sync(state.platform)
+    const result = await source.sync(state.platform, $('#includeX').checked)
+    if (state.platform === 'x' && !result.denied) state.hasXAccess = true
     if (result.refresh) await fetchDashboard({ force: true })
     if (result.denied) {
       alert(t('未授予 x.com 访问权限，无法读取当前浏览器的 X 登录态。', 'Permission to access x.com was denied. Cannot read your local X session.'))

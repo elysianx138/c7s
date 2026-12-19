@@ -685,7 +685,7 @@ describe('Shared dashboard and data sources', () => {
     execFileSync(process.execPath, [join(repoRoot, 'scripts/build-web.mjs'), '--check'])
     const ui = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
     assert.doesNotMatch(ui, /chrome\.|\bfetch\(|local-store\.js/)
-    assert.match(ui, /source\.sync\(state\.platform\)/)
+    assert.match(ui, /source\.sync\(state\.platform, \$\('#includeX'\)\.checked\)/)
   })
 
   it('routes sync by platform and requests X access only on explicit X sync', async t => {
@@ -718,9 +718,26 @@ describe('Shared dashboard and data sources', () => {
     assert.equal((await source.sync('x')).refresh, true)
     granted = true
     await source.sync('overview')
+    assert.deepEqual(messages.slice(2), ['SYNC_X', 'SYNC_NOW'])
+    await source.sync('overview', true)
     await source.sync('x')
     assert.equal(requests, 2)
-    assert.deepEqual(messages.slice(2), ['SYNC_X', 'SYNC_NOW', 'SYNC_X', 'SYNC_X'])
+    assert.deepEqual(messages.slice(4), ['SYNC_NOW', 'SYNC_X', 'SYNC_X'])
+    globalThis.chrome.runtime.sendMessage = async ({ type }) => type === 'SYNC_X'
+      ? { ok: false, message: 'X expired' } : { ok: true }
+    assert.equal((await source.sync('overview')).message, '')
+    const partial = await source.sync('overview', true)
+    assert.equal(partial.refresh, true)
+    assert.match(partial.message, /公众号同步成功.*\n.*X expired/)
+    globalThis.chrome.runtime.sendMessage = async ({ type }) => {
+      if (type === 'SYNC_NOW') throw new Error('wechat offline')
+      return { ok: true }
+    }
+    const reverse = await source.sync('overview', true)
+    assert.equal(reverse.refresh, true)
+    assert.match(reverse.message, /wechat offline.*\nX同步成功/)
+    globalThis.chrome.runtime.sendMessage = async () => ({ ok: false })
+    assert.equal((await source.sync('overview', true)).refresh, false)
     let updates = 0
     source.onUpdate(() => updates++)
     listener({ type: 'OTHER' })
@@ -859,6 +876,19 @@ describe('Web dashboard consent', () => {
     assert.equal(data.revenue.daily[0].amount, 2)
     assert.equal(data.audience.genders[0].label, 'test')
     assert.doesNotMatch(JSON.stringify(data), /private/)
+    const nested = { note: 'private' }
+    db.snapshots[0].capturedAt = '2026-01-01T12:00:00Z'
+    db.snapshots.push({ ...db.snapshots[0], capturedAt: '2026-01-02T12:00:00Z',
+      title: nested, postType: nested, authorHandle: nested, metrics: { views: 60 } })
+    db.updatedAt = nested
+    db.revenueByPlatform.wechat.daily[0].date = nested
+    db.audienceByPlatform.wechat.netGain30d = nested
+    const malformed = await answerDashboard(msg, sender)
+    assert.equal(malformed.articles[0].title, '')
+    assert.equal(malformed.deltas.movers[0].title, '')
+    assert.equal(malformed.deltas.movers[0].viewsDelta, 18)
+    assert.equal(malformed.deltas.latestRevenueDay.date, '')
+    assert.doesNotMatch(JSON.stringify(malformed), /private/)
     allowed = false
     assert.equal(await answerDashboard(msg, sender), null)
   })
