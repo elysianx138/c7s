@@ -1,3 +1,5 @@
+import { source } from './dashboard-source.js'
+
 const state = {
   platform: ['wechat', 'x', 'overview'].includes(localStorage.getItem('c7s-platform'))
     ? localStorage.getItem('c7s-platform')
@@ -1230,12 +1232,7 @@ function renderTable(articles) {
         const note = textarea.value.trim()
         statusEl.textContent = t('保存中...', 'Saving...')
         try {
-          const res = await fetch('/api/note', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ articleSlug: art.slug, note }),
-          })
-          if (!res.ok) throw new Error('Save failed')
+          await source.saveNote({ articleSlug: art.slug, note })
           art.note = note
           statusEl.textContent = t('已保存到本地', 'Saved locally')
           const titleEl = tbody.querySelector(`tr.article-row[data-slug="${CSS.escape(art.slug)}"] .article-title`)
@@ -1776,8 +1773,8 @@ function renderAll(data) {
 async function fetchDashboard({ force = false } = {}) {
   if (state.platform === 'overview') {
     const [wx, x] = await Promise.all([
-      fetch('/api/dashboard?platform=wechat').then(r => r.json()),
-      fetch('/api/dashboard?platform=x').then(r => r.json()),
+      source.getDashboard({ platform: 'wechat' }),
+      source.getDashboard({ platform: 'x' }),
     ])
     state.overviewData = { wechat: wx, x }
     const sig = `ov|${wx.updatedAt || ''}|${x.updatedAt || ''}|${wx.kpi?.articleCount || 0}|${x.kpi?.articleCount || 0}`
@@ -1787,8 +1784,7 @@ async function fetchDashboard({ force = false } = {}) {
     return
   }
 
-  const res = await fetch(`/api/dashboard?platform=${encodeURIComponent(state.platform)}`)
-  const data = await res.json()
+  const data = await source.getDashboard({ platform: state.platform })
   const sig = `${state.platform}|${data.updatedAt || ''}|${data.kpi?.totalViews || 0}|${data.kpi?.articleCount || 0}|${data.syncLogs?.[0]?.id || ''}`
   if (!force && sig === state.lastSignature) return
   state.lastSignature = sig
@@ -2203,8 +2199,7 @@ function exportMarkdown() {
 }
 
 async function exportJsonBackup() {
-  const res = await fetch('/api/export')
-  const json = await res.json()
+  const json = await source.exportData()
   const stamp = new Date().toISOString().slice(0, 10)
   downloadBlob(`c7s-backup-${stamp}.json`, JSON.stringify(json, null, 2), 'application/json;charset=utf-8')
 }
@@ -2438,6 +2433,15 @@ $('#btnTheme').addEventListener('click', () => {
   localStorage.setItem('doocs-analytics-theme', next)
 })
 
+// Only show actions supported by the current data source.
+if (source.sync) $('#btnSyncNow').classList.remove('hidden')
+else $('#btnSyncNow').remove()
+if (source.importData) $('#btnImportJson').classList.remove('hidden')
+else {
+  $('#btnImportJson').remove()
+  $('#importJsonInput').remove()
+}
+
 // Init theme, privacy, persisted tab & smart refresh
 if (localStorage.getItem('doocs-analytics-theme') === 'dark') {
   document.documentElement.dataset.theme = 'dark'
@@ -2453,3 +2457,52 @@ document.addEventListener('visibilitychange', () => {
     fetchDashboard({ force: false })
   }
 })
+
+const btnSyncNow = $('#btnSyncNow')
+btnSyncNow?.addEventListener('click', async () => {
+  btnSyncNow.disabled = true
+  btnSyncNow.textContent = t('同步中…', 'Syncing…')
+  try {
+    const result = await source.sync(state.platform)
+    if (result.refresh) await fetchDashboard({ force: true })
+    if (result.denied) {
+      alert(t('未授予 x.com 访问权限，无法读取当前浏览器的 X 登录态。', 'Permission to access x.com was denied. Cannot read your local X session.'))
+    }
+    else if (result.message) alert(result.message)
+  }
+  catch (err) {
+    alert(err instanceof Error ? err.message : String(err))
+  }
+  finally {
+    btnSyncNow.disabled = false
+    btnSyncNow.textContent = t('立即同步', 'Sync Now')
+  }
+})
+
+// Import JSON backup (supports migrating existing metrics.json directly)
+const importInput = $('#importJsonInput')
+$('#btnImportJson')?.addEventListener('click', () => {
+  exportPopover.classList.add('hidden')
+  importInput?.click()
+})
+importInput?.addEventListener('change', async (e) => {
+  const file = e.target.files?.[0]
+  if (!file) return
+  try {
+    const text = await file.text()
+    const json = JSON.parse(text)
+    const res = await source.importData(json)
+    await fetchDashboard({ force: true })
+    alert(isEn()
+      ? `Imported: restored ${res.snapshots} historical snapshots`
+      : `导入成功：已恢复 ${res.snapshots} 条历史快照`)
+  }
+  catch (err) {
+    alert(`${t('导入失败：', 'Import failed: ')}${err instanceof Error ? err.message : String(err)}`)
+  }
+  finally {
+    importInput.value = ''
+  }
+})
+
+source.onUpdate?.(() => fetchDashboard({ force: true }))

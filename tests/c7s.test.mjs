@@ -80,6 +80,8 @@ describe('1. Syntax, JSON & Zero-Dependency Parity', () => {
       'extension/background.js',
       'extension/dashboard.js',
       'web/app.js',
+      'extension/dashboard-source.js',
+      'web/dashboard-source.js',
     ]
     for (const rel of files) {
       execFileSync(process.execPath, ['--check', join(repoRoot, rel)], { stdio: 'pipe' })
@@ -675,11 +677,71 @@ describe('6. X Adapter Parsers & Multi-Platform Unified Store', () => {
       capped.map(i => i.postType).filter(pt => pt !== 'reply').length,
       3,
     )
+  })
+})
 
-    // P0 regression guard: dashboard Sync Now must dispatch SYNC_X on X tab with optional permissions
-    const dashSrc = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
-    assert.match(dashSrc, /if\s*\(state\.platform\s*===\s*'x'\)/)
-    assert.match(dashSrc, /chrome\.permissions\.request\(\{\s*permissions:\s*\['cookies'\],\s*origins:\s*\['https:\/\/x\.com\/\*'\]/)
-    assert.match(dashSrc, /chrome\.runtime\.sendMessage\(\{\s*type:\s*'SYNC_X'\s*\}\)/)
+describe('Shared dashboard and data sources', () => {
+  it('ships matching views with no direct platform or HTTP calls', () => {
+    execFileSync(process.execPath, [join(repoRoot, 'scripts/build-web.mjs'), '--check'])
+    const ui = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
+    assert.doesNotMatch(ui, /chrome\.|\bfetch\(|local-store\.js/)
+    assert.match(ui, /source\.sync\(state\.platform\)/)
+  })
+
+  it('routes sync by platform and requests X access only on explicit X sync', async t => {
+    const { source } = await import('../extension/dashboard-source.js')
+    let granted = false
+    let requests = 0
+    let listener
+    const messages = []
+    const access = { permissions: ['cookies'], origins: ['https://x.com/*'] }
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, 'chrome', previous)
+      else delete globalThis.chrome
+    })
+    globalThis.chrome = {
+      permissions: {
+        contains: async args => { assert.deepEqual(args, access); return granted },
+        request: async args => { assert.deepEqual(args, access); return ++requests === 2 },
+      },
+      runtime: {
+        sendMessage: async ({ type }) => { messages.push(type); return { ok: true } },
+        onMessage: { addListener: fn => { listener = fn } },
+      },
+    }
+    await source.sync('wechat')
+    await source.sync('overview')
+    assert.equal(requests, 0)
+    assert.equal((await source.sync('x')).denied, true)
+    assert.deepEqual(messages, ['SYNC_NOW', 'SYNC_NOW'])
+    assert.equal((await source.sync('x')).refresh, true)
+    granted = true
+    await source.sync('overview')
+    await source.sync('x')
+    assert.equal(requests, 2)
+    assert.deepEqual(messages.slice(2), ['SYNC_X', 'SYNC_NOW', 'SYNC_X', 'SYNC_X'])
+    let updates = 0
+    source.onUpdate(() => updates++)
+    listener({ type: 'OTHER' })
+    listener({ type: 'C7S_DATA_UPDATED' })
+    assert.equal(updates, 1)
+  })
+
+  it('uses the mirror API for the web dashboard, notes and backups', async t => {
+    const { source } = await import('../web/dashboard-source.js')
+    assert.equal(source.sync, undefined)
+    assert.equal(source.importData, undefined)
+    const fetch = t.mock.method(globalThis, 'fetch', async path => Response.json({ path }))
+    assert.deepEqual(await source.getDashboard({ platform: 'x' }), { path: '/api/dashboard?platform=x' })
+    const note = { articleSlug: 'a1', note: 'test' }
+    await source.saveNote(note)
+    const [url, options] = fetch.mock.calls[1].arguments
+    assert.equal(url, '/api/note')
+    assert.equal(options.method, 'POST')
+    assert.deepEqual(JSON.parse(options.body), note)
+    assert.deepEqual(await source.exportData(), { path: '/api/export' })
+    fetch.mock.mockImplementationOnce(async () => new Response(null, { status: 500 }))
+    await assert.rejects(source.exportData(), /HTTP 500/)
   })
 })

@@ -199,6 +199,12 @@ flowchart LR
   MCP -->|"7 Tools · 4 Resources · 3 Prompts"| AI["Claude / Cursor / Codex"]
 ```
 
+### 看板开发
+
+两端共用 `extension/dashboard.html`、`extension/dashboard.js` 和 `extension/dashboard.css`。修改后运行 `npm run build:web` 更新 `web/index.html`、`web/app.js` 和 `web/styles.css`，全量测试会检查这些生成文件是否同步。直接加载扩展无需构建。
+
+两端各自维护 `dashboard-source.js`，构建不会覆盖它。适配器提供 `getDashboard({ platform })`、`saveNote({ articleSlug, note })` 和 `exportData()`。扩展额外提供 `sync(platform)`、`importData(json)` 和 `onUpdate(refresh)`。Web 端仍通过本地镜像 API 读取数据。
+
 ### 目录结构
 
 ```text
