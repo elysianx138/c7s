@@ -28,39 +28,48 @@ async function refreshStatus() {
 }
 
 btnOpenDashboard.addEventListener('click', async () => {
-  const dashUrl = chrome.runtime.getURL('dashboard.html')
+  const [key] = await webKeys()
+  const origin = key?.slice('c7sView:'.length)
+  const dashUrl = origin ? origin + (origin.startsWith('https:') ? '/c7s/' : '/') : chrome.runtime.getURL('dashboard.html')
   const tabs = await chrome.tabs.query({ url: dashUrl })
   if (tabs.length > 0 && tabs[0].id) {
     await chrome.tabs.update(tabs[0].id, { active: true })
     if (tabs[0].windowId) await chrome.windows.update(tabs[0].windowId, { focused: true })
   }
   else {
-    await chrome.tabs.create({ url: dashUrl })
+    await chrome.tabs.create({ url: origin ? dashUrl + '#c7s-ready-' + chrome.runtime.id : dashUrl })
   }
 })
 
-// Inspect only the active tab. No content script or page access to account data.
-async function activeDemoTab() {
-  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
-  if (!tab?.url || tab.pendingUrl) return null
-  const { protocol, host, pathname } = new URL(tab.url)
-  if (protocol !== 'https:' || !['eidooc.com', 'elysianx138.github.io'].includes(host)) return null
-  return ['/c7s/', '/c7s/index.html'].includes(pathname) ? tab : null
+const forget = document.getElementById('forgetWeb')
+async function webKeys() {
+  const matches = chrome.runtime.getManifest().externally_connectable.matches
+  const keys = matches.map(pattern => {
+    const url = new URL(pattern)
+    if (url.hostname === '127.0.0.1') url.port = '8817'
+    return 'c7sView:' + url.origin
+  })
+  const values = await chrome.storage.local.get(keys)
+  return keys.filter(key => values[key] === true).reverse()
 }
+const offline = document.getElementById('openOffline')
+offline.addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') }))
+webKeys().then(keys => {
+  offline.hidden = forget.hidden = !keys.length
+  if (keys.length) btnOpenDashboard.textContent = '打开网页看板'
+})
+forget.addEventListener('click', async () => {
+  await chrome.storage.local.remove(await webKeys())
+  offline.hidden = forget.hidden = true
+  btnOpenDashboard.textContent = '打开数据看板'
+})
 
 btnSync.addEventListener('click', async () => {
   btnSync.disabled = true
   btnSync.textContent = '正在同步…'
   try {
-    const demo = await activeDemoTab().catch(() => null)
     const res = await chrome.runtime.sendMessage({ type: 'SYNC_NOW' })
     renderLastSync(res)
-    if (res?.ok && demo) {
-      const current = await activeDemoTab().catch(() => null)
-      if (current?.id === demo.id && current?.url === demo.url) {
-        await chrome.tabs.update(demo.id, { url: chrome.runtime.getURL('dashboard.html#wechat') })
-      }
-    }
   }
   finally {
     btnSync.disabled = false

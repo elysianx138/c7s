@@ -1,3 +1,4 @@
+import { handleDemoNavigation, answerDashboard } from './demo-handoff.js'
 import { ingestLocalPayload } from './local-store.js'
 import { hasXPermission, syncX } from './x-adapter.js'
 
@@ -791,6 +792,17 @@ async function applySchedule(intervalMinutes) {
     chrome.alarms.create(ALARM_NAME, { periodInMinutes: mins })
   }
 }
+
+chrome.runtime.onMessageExternal.addListener((message, sender, respond) => {
+  answerDashboard(message, sender).then(respond, () => respond(null))
+  return true
+})
+
+chrome.tabs.onUpdated.addListener((id, change, tab) => {
+  if (change.url?.includes('#c7s-sync-')) {
+    handleDemoNavigation(id, change, tab).catch(err => console.warn('Dashboard handoff:', err.message))
+  }
+})
 
 chrome.runtime.onInstalled.addListener(async () => {
   const { intervalMinutes } = await getSettings()

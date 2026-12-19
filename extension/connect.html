@@ -1,0 +1,22 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <title>c7s · 连接网页看板</title>
+  <link rel="stylesheet" href="popup.css">
+  <style>body{width:auto;padding:22px;font-size:14px;line-height:1.55}h1{font-size:20px;margin:0}p{margin:10px 0}#status{color:#a03c19}</style>
+</head>
+<body>
+  <h1>c7s · 连接网页看板</h1>
+  <p id="origin"></p>
+  <p>允许此站点读取公众号和 X 的内容标题、表现、画像与收益。信任整个域名后再允许。下次自动连接，可在插件里撤销。</p>
+  <p>不共享登录凭证、备注或完整备份。</p>
+  <div class="actions">
+    <button class="btn btn-primary" id="allow">显示已有数据</button>
+    <button class="btn" id="sync">连接并同步</button>
+    <button class="btn" id="cancel">取消</button>
+  </div>
+  <p id="status" role="status"></p>
+  <script type="module" src="connect.js"></script>
+</body>
+</html>

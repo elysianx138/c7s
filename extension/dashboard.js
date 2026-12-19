@@ -1226,7 +1226,7 @@ function renderTable(articles) {
     const saveBtn = expandRow.querySelector('.inline-save-note')
     const textarea = expandRow.querySelector('.inline-note-input')
     const statusEl = expandRow.querySelector('.inline-note-status')
-    if (saveBtn && art) {
+    if (saveBtn && art && source.saveNote) {
       saveBtn.addEventListener('click', async (e) => {
         e.stopPropagation()
         const note = textarea.value.trim()
