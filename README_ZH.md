@@ -244,3 +244,7 @@ node server/index.mjs
 ## License
 
 [MIT](./LICENSE)
+
+### GitHub Pages 演示站
+
+运行 `npm run build:pages` 生成 `pages-dist/`。只发布该目录中的静态文件到独立的 `gh-pages` 分支。演示站使用虚构数据，备注刷新后清空，不连接扩展或本地镜像。

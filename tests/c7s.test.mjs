@@ -745,3 +745,27 @@ describe('Shared dashboard and data sources', () => {
     await assert.rejects(source.exportData(), /HTTP 500/)
   })
 })
+
+describe('GitHub Pages public demo', () => {
+  it('builds only synthetic static assets and supports both platforms offline', async t => {
+    const out = mkdtempSync(join(tmpdir(), 'c7s-pages-'))
+    t.after(() => rmSync(out, { recursive: true, force: true }))
+    execFileSync(process.execPath, [join(repoRoot, 'scripts/build-pages.mjs'), out])
+    assert.deepEqual(readdirSync(out).sort(), [
+      '.nojekyll', 'app.js', 'dashboard-source.js', 'dashboard-summary.js', 'index.html', 'styles.css',
+    ])
+    for (const name of readdirSync(out)) {
+      const text = readFileSync(join(out, name), 'utf8')
+      assert.doesNotMatch(text, /chrome\.|\bfetch\(|127\.0\.1|local-store\.js/)
+    }
+    assert.match(readFileSync(join(out, 'index.html'), 'utf8'), /示例数据/)
+    const { source } = await import('../scripts/demo-source.js')
+    assert.ok(source.exportData().snapshots.every(s => s.source === 'demo'))
+    for (const platform of ['wechat', 'x']) {
+      const summary = await source.getDashboard({ platform })
+      assert.equal(summary.articles.length, 24)
+      assert.ok(summary.deltas.movers.some(row => row.isLongTail))
+      assert.ok(summary.articles.every(row => row.platforms[platform]))
+    }
+  })
+})
