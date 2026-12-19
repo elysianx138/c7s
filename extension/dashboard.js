@@ -1,9 +1,9 @@
 import { source } from './dashboard-source.js'
 
 const state = {
-  platform: ['wechat', 'x', 'overview'].includes(localStorage.getItem('c7s-platform'))
+  platform: source.initialPlatform?.() ?? (['wechat', 'x', 'overview'].includes(localStorage.getItem('c7s-platform'))
     ? localStorage.getItem('c7s-platform')
-    : 'wechat',
+    : 'wechat'),
   range: 'all', // 'all' | '30d' | '7d'
   postType: 'non_reply', // 'non_reply' | 'all' | 'original' | 'thread' | 'quote' | 'reply'
   query: '',

@@ -10,8 +10,8 @@ const write = (name, content) => writeFileSync(resolve(out, name), content)
 write('index.html', read('web/index.html')
   .replace('v1.1 Local', '示例数据 · Demo')
   .replace('</header>', `</header>
-  <aside class="demo-notice">虚构账号 · 备注仅本次有效，刷新后重置
-    <a href="https://github.com/elysianx138/c7s#readme" target="_blank" rel="noreferrer">安装扩展，分析自己的数据 ↗</a>
+  <aside class="demo-notice">当前为示例数据，刷新后重置。查看真实数据请点击插件 → 打开数据看板。
+    <a href="https://github.com/elysianx138/c7s#readme" target="_blank" rel="noreferrer">安装说明 ↗</a>
   </aside>`))
 write('styles.css', read('web/styles.css') + `
 .demo-notice { padding: 10px 16px; text-align: center; font-size: 13px; background: var(--surface); color: var(--text-muted); }

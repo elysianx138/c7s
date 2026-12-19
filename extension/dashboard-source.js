@@ -18,7 +18,14 @@ async function sync(platform) {
   return { refresh: Boolean(result?.ok), message: result?.ok ? '' : result?.message }
 }
 
+function initialPlatform() {
+  if (location.hash !== '#wechat') return
+  history.replaceState(null, '', location.pathname)
+  return 'wechat'
+}
+
 export const source = {
+  initialPlatform,
   getDashboard: getLocalDashboardSummary,
   saveNote: saveLocalNote,
   exportData: readLocalDb,

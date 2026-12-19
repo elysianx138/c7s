@@ -769,3 +769,42 @@ describe('GitHub Pages public demo', () => {
     }
   })
 })
+
+describe('Demo to local dashboard handoff', () => {
+  it('only navigates the same active demo after a successful popup sync', async () => {
+    const { runInNewContext } = await import('node:vm')
+    const popup = readFileSync(join(extensionDir, 'popup.js'), 'utf8')
+    const demo = { id: 5, url: 'https://eidooc.com/c7s/' }
+    async function sync(first, last, ok) {
+      const updates = []
+      const tabs = [first, last]
+      const handlers = {}
+      runInNewContext(popup, {
+        URL,
+        document: { getElementById: id => ({
+          addEventListener: (event, handler) => { handlers[id] = handler },
+        }) },
+        chrome: {
+          runtime: {
+            sendMessage: async ({ type }) => type === 'SYNC_NOW' ? { ok, at: Date.now() } : {},
+            getURL: path => 'extension-local/' + path,
+          },
+          tabs: {
+            query: async () => [tabs.shift()],
+            update: async (id, { url }) => updates.push([id, url]),
+          },
+        },
+      })
+      await handlers.btnSync()
+      return updates
+    }
+    assert.deepEqual(await sync(demo, demo, true), [[5, 'extension-local/dashboard.html#wechat']])
+    assert.deepEqual(await sync(demo, demo, false), [])
+    assert.deepEqual(await sync(demo, { ...demo, id: 6 }, true), [])
+    assert.deepEqual(await sync(demo, { ...demo, url: 'https://eidooc.com/' }, true), [])
+    for (const url of ['https://eidooc.com/blog/', 'https://eidooc.com.example.org/c7s/']) {
+      const tab = { id: 5, url }
+      assert.deepEqual(await sync(tab, tab, true), [])
+    }
+  })
+})

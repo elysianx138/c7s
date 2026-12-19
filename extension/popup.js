@@ -39,12 +39,28 @@ btnOpenDashboard.addEventListener('click', async () => {
   }
 })
 
+// Inspect only the active tab. No content script or page access to account data.
+async function activeDemoTab() {
+  const [tab] = await chrome.tabs.query({ active: true, currentWindow: true })
+  if (!tab?.url || tab.pendingUrl) return null
+  const { protocol, host, pathname } = new URL(tab.url)
+  if (protocol !== 'https:' || !['eidooc.com', 'elysianx138.github.io'].includes(host)) return null
+  return ['/c7s/', '/c7s/index.html'].includes(pathname) ? tab : null
+}
+
 btnSync.addEventListener('click', async () => {
   btnSync.disabled = true
   btnSync.textContent = '正在同步…'
   try {
+    const demo = await activeDemoTab().catch(() => null)
     const res = await chrome.runtime.sendMessage({ type: 'SYNC_NOW' })
     renderLastSync(res)
+    if (res?.ok && demo) {
+      const current = await activeDemoTab().catch(() => null)
+      if (current?.id === demo.id && current?.url === demo.url) {
+        await chrome.tabs.update(demo.id, { url: chrome.runtime.getURL('dashboard.html#wechat') })
+      }
+    }
   }
   finally {
     btnSync.disabled = false
