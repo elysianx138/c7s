@@ -2125,6 +2125,102 @@ describe('Issue regressions (#5, #6, #7)', () => {
       assert.match(xRes.message, /时间线分页中断/)
       const ovRes = await extSource.sync('overview', true)
       assert.match(ovRes.message, /时间线分页中断/)
+
+      // #57: missing bookmark_count in timeline stays undefined so preserveDeepMetrics keeps historical bookmarks,
+      // while explicit bookmark_count: 0 still updates to 0
+      const parsedMissing = parseTimelineTweets({
+        data: {
+          user: {
+            result: {
+              timeline_v2: {
+                timeline: {
+                  instructions: [{
+                    entries: [{
+                      content: {
+                        itemContent: {
+                          tweet_results: {
+                            result: {
+                              rest_id: 'bm-1',
+                              core: { user_results: { result: { legacy: { screen_name: 'tester' } } } },
+                              views: { count: '200' },
+                              legacy: {
+                                full_text: 'Missing bookmark field test',
+                                created_at: 'Fri Dec 19 00:00:00 +0000 2026',
+                                favorite_count: 5,
+                                reply_count: 1,
+                                retweet_count: 0,
+                                quote_count: 0,
+                              },
+                            },
+                          },
+                        },
+                      },
+                    }],
+                  }],
+                },
+              },
+            },
+          },
+        },
+      }, 'tester')
+      assert.equal(Object.hasOwn(parsedMissing.items[0], 'bookmarks'), false)
+      await ingestLocalPayload({
+        platform: 'x',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        items: [{ platformArticleId: 'bm-1', title: 'Missing bookmark field test', views: 100, bookmarks: 9 }],
+      })
+      await ingestLocalPayload({
+        platform: 'x',
+        capturedAt: '2026-12-20T00:00:00.000Z',
+        preserveDeepMetrics: true,
+        items: parsedMissing.items,
+      })
+      assert.equal((await readLocalDb()).snapshots.at(-1).metrics.bookmarks, 9)
+
+      const parsedZero = parseTimelineTweets({
+        data: {
+          user: {
+            result: {
+              timeline_v2: {
+                timeline: {
+                  instructions: [{
+                    entries: [{
+                      content: {
+                        itemContent: {
+                          tweet_results: {
+                            result: {
+                              rest_id: 'bm-1',
+                              core: { user_results: { result: { legacy: { screen_name: 'tester' } } } },
+                              views: { count: '210' },
+                              legacy: {
+                                full_text: 'Missing bookmark field test',
+                                created_at: 'Fri Dec 19 00:00:00 +0000 2026',
+                                favorite_count: 5,
+                                reply_count: 1,
+                                retweet_count: 0,
+                                quote_count: 0,
+                                bookmark_count: 0,
+                              },
+                            },
+                          },
+                        },
+                      },
+                    }],
+                  }],
+                },
+              },
+            },
+          },
+        },
+      }, 'tester')
+      assert.equal(parsedZero.items[0].bookmarks, 0)
+      await ingestLocalPayload({
+        platform: 'x',
+        capturedAt: '2026-12-21T00:00:00.000Z',
+        preserveDeepMetrics: true,
+        items: parsedZero.items,
+      })
+      assert.equal((await readLocalDb()).snapshots.at(-1).metrics.bookmarks, 0)
     }
     finally {
       globalThis.chrome = prevChrome

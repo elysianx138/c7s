@@ -294,7 +294,8 @@ function parseSingleTweet(rawTweet, ownerScreenName = '') {
   const replies = toNonNegInt(legacy.reply_count)
   const reposts = toNonNegInt(legacy.retweet_count)
   const quotes = toNonNegInt(legacy.quote_count)
-  const bookmarks = toNonNegInt(legacy.bookmark_count)
+  const hasBookmarks = legacy.bookmark_count !== undefined && legacy.bookmark_count !== null
+  const bookmarks = hasBookmarks ? toNonNegInt(legacy.bookmark_count) : undefined
   const views = toNonNegInt(tweet.views?.count)
   const mediaList = legacy.extended_entities?.media || legacy.entities?.media || []
   const urls = legacy.entities?.urls || []
@@ -317,7 +318,7 @@ function parseSingleTweet(rawTweet, ownerScreenName = '') {
       reposts,
       quotes,
       shares: reposts + quotes,
-      bookmarks,
+      ...(hasBookmarks ? { bookmarks } : {}),
     },
     authorProfile,
   }
