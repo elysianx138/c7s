@@ -107,11 +107,14 @@ export function ingestLocalPayload(payload) {
     const db = await readLocalDb()
 
     if (hasAudience) {
+      const prevAud = db.audienceByPlatform[platform]
       const aud = {
         capturedAt,
         source,
         totalFollowers: toNumber(payload.audience.totalFollowers),
-        netGain30d: Number(payload.audience.netGain30d || 0),
+        netGain30d: payload.audience.netGain30d !== undefined
+          ? Number(payload.audience.netGain30d || 0)
+          : Number(prevAud?.netGain30d || 0),
         genders: Array.isArray(payload.audience.genders) ? payload.audience.genders : [],
         ages: Array.isArray(payload.audience.ages) ? payload.audience.ages : [],
         provinces: Array.isArray(payload.audience.provinces) ? payload.audience.provinces : [],
@@ -200,6 +203,38 @@ export function ingestLocalPayload(payload) {
 
     await writeLocalDb(db)
     return { ok: true, platform, source, accepted, capturedAt }
+  })
+}
+
+export function migrateLegacyNotesToPlatform(rawIds = []) {
+  const idSet = new Set(
+    (Array.isArray(rawIds) ? rawIds : [])
+      .map(id => normalizePlatformArticleId('wechat', id))
+      .filter(Boolean),
+  )
+  if (idSet.size === 0) return Promise.resolve({ ok: true, migrated: 0 })
+  return withDbLock(async () => {
+    const db = await readLocalDb()
+    let migrated = 0
+    for (const snap of db.snapshots) {
+      if (snap.platform !== 'wechat') continue
+      const normId = normalizePlatformArticleId('wechat', snap.platformArticleId)
+      if (!idSet.has(normId)) continue
+      const oldSlug = snap.articleSlug
+      snap.platform = 'wechat_note'
+      snap.platformArticleId = normId
+      if (oldSlug === `ext:wechat:${normId}` || oldSlug === `ext:wechat:${normId}_1`) {
+        const newSlug = `ext:wechat_note:${normId}`
+        snap.articleSlug = newSlug
+        if (db.notesBySlug[oldSlug] && !db.notesBySlug[newSlug]) {
+          db.notesBySlug[newSlug] = db.notesBySlug[oldSlug]
+          delete db.notesBySlug[oldSlug]
+        }
+      }
+      migrated++
+    }
+    if (migrated > 0) await writeLocalDb(db)
+    return { ok: true, migrated }
   })
 }
 

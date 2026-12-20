@@ -1,21 +1,32 @@
 // Pages only. Consent and sync run in the extension.
 const demoLogin = document.getElementById('demoLogin')
 const syncGuide = document.getElementById('syncGuide')
+function activeDemoPlatform() {
+  const top = document.querySelector('#platformTabs .active')?.dataset.platform || 'wechat'
+  if (top === 'wechat') {
+    return document.querySelector('#wechatSubTabs .sub-tab.active')?.dataset.subplatform || 'wechat'
+  }
+  return top
+}
 function updateGuide() {
-  const x = document.querySelector('#platformTabs .active')?.dataset.platform === 'x'
+  const active = activeDemoPlatform()
+  const x = active === 'x'
+  const ch = active === 'wechat_channels'
+  const note = active === 'wechat_note'
   const en = document.documentElement.lang === 'en'
-  demoLogin.href = x ? 'https://x.com/' : 'https://mp.weixin.qq.com/'
+  demoLogin.href = x ? 'https://x.com/' : (ch ? 'https://channels.weixin.qq.com/platform' : 'https://mp.weixin.qq.com/')
   demoLogin.textContent = x ? (en ? '② Sign in to X ↗' : '② 登录 X ↗')
-    : (en ? '② Sign in to WeChat MP ↗' : '② 登录公众号 ↗')
-  const platform = x ? 'X' : (en ? 'WeChat' : '公众号')
+    : (ch ? (en ? '② Sign in to Channels ↗' : '② 登录视频号助手 ↗') : (en ? '② Sign in to WeChat MP ↗' : '② 登录公众号 ↗'))
+  const platform = x ? 'X' : (ch ? (en ? 'Channels' : '视频号') : (note ? (en ? 'Notes' : '贴图号') : (en ? 'WeChat' : '公众号')))
   document.getElementById('guidePlatform').textContent = en
     ? 'Select ' + platform + ' → Sync Now' : '选「' + platform + '」→「立即同步」'
 }
 updateGuide()
 document.getElementById('platformTabs').addEventListener('click', () => queueMicrotask(updateGuide))
+document.getElementById('wechatSubTabs')?.addEventListener('click', () => queueMicrotask(updateGuide))
 document.getElementById('btnLang').addEventListener('click', updateGuide)
 const demoTrigger = document.getElementById('demoSync')
-demoTrigger.addEventListener('click', () => requestConnection(document.querySelector('#platformTabs .active')?.dataset.platform || 'wechat'))
+demoTrigger.addEventListener('click', () => requestConnection(activeDemoPlatform()))
 function requestConnection(platform) {
   demoTrigger.disabled = connectOnly.disabled = true
   const original = location.pathname + location.search

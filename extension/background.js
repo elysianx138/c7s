@@ -1,6 +1,6 @@
 import { handleDemoNavigation, answerDashboard } from './demo-handoff.js'
 import { syncChannels } from './channels-adapter.js'
-import { importLocalDbBackup, ingestLocalPayload, saveLocalNote } from './local-store.js'
+import { importLocalDbBackup, ingestLocalPayload, migrateLegacyNotesToPlatform, saveLocalNote } from './local-store.js'
 import { hasXPermission, syncX } from './x-adapter.js'
 
 const DEFAULT_HUB_URL = 'http://127.0.0.1:8810'
@@ -772,6 +772,8 @@ async function syncWechat(source = 'extension') {
   let noteAccepted = 0
   let notePayload = null
   if (noteItems.length > 0) {
+    // Migrate any pre-upgrade wechat snapshots for these image notes so they are never double-counted
+    await migrateLegacyNotesToPlatform(noteItems.map(i => i.platformArticleId))
     notePayload = {
       platform: 'wechat_note',
       source,

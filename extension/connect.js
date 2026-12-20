@@ -6,7 +6,7 @@ const page = params.get('page')
 const origin = dashboardOrigin(page)
 const tabId = Number(params.get('tab'))
 const platform = params.get('platform')
-const names = { view: '', wechat: '公众号', x: 'X', overview: '公众号' }
+const names = { view: '', wechat: '公众号', wechat_note: '贴图号', wechat_channels: '视频号', x: 'X', overview: '公众号' }
 if (!origin || !Object.hasOwn(names, platform)) throw new Error('Invalid connection')
 const key = 'c7sView:' + origin
 const el = id => document.getElementById(id)

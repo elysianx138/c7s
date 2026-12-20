@@ -58,12 +58,17 @@ export function parseChannelsPostList(json) {
 }
 
 export function parseChannelsAudience(totalJson, trendJson) {
-  const totalFollowers = toNumber(totalJson?.data?.fansNum)
-  const netArr = Array.isArray(trendJson?.data?.netAdd) ? trendJson.data.netAdd : []
-  let netGain30d = 0
-  for (const v of netArr) {
-    const n = Number(v)
-    if (Number.isFinite(n)) netGain30d += n
+  const hasTotal = totalJson?.errCode === 0 && totalJson?.data && typeof totalJson.data === 'object'
+  if (!hasTotal) return null
+  const totalFollowers = toNumber(totalJson.data.fansNum)
+  const hasTrend = trendJson?.errCode === 0 && Array.isArray(trendJson?.data?.netAdd)
+  let netGain30d
+  if (hasTrend) {
+    netGain30d = 0
+    for (const v of trendJson.data.netAdd) {
+      const n = Number(v)
+      if (Number.isFinite(n)) netGain30d += n
+    }
   }
   return {
     totalFollowers,
@@ -88,42 +93,71 @@ async function postChannels(path, body = {}) {
   return res.json()
 }
 
-export async function syncChannels(source = 'extension', { hubUrl = '' } = {}) {
-  let postJson
+export async function syncChannels(source = 'extension', { hubUrl = '', pageSize = 20, maxPages = 5 } = {}) {
+  const allItems = []
+  const seenIds = new Set()
+  let totalCount = 0
+  let lastPageLen = 0
+  let pagesFetched = 0
+
   try {
-    postJson = await postChannels('/micro/content/cgi-bin/mmfinderassistant-bin/post/post_list', {
-      pageSize: 20,
-      currentPage: 1,
-      userpageType: 11,
-      rawKeyBuff: null,
-      onlyUnread: false,
-      needAllCommentCount: false,
-    })
+    for (let currentPage = 1; currentPage <= maxPages; currentPage++) {
+      const postJson = await postChannels('/micro/content/cgi-bin/mmfinderassistant-bin/post/post_list', {
+        pageSize,
+        currentPage,
+        userpageType: 11,
+        rawKeyBuff: null,
+        onlyUnread: false,
+        needAllCommentCount: false,
+      })
+      if (postJson?.errCode !== 0) {
+        if (currentPage === 1) {
+          return {
+            ok: false,
+            at: new Date().toISOString(),
+            source,
+            message: postJson?.errMsg || '视频号登录态已失效，请重新登录 channels.weixin.qq.com',
+          }
+        }
+        break
+      }
+      pagesFetched = currentPage
+      if (Number(postJson?.data?.totalCount || 0) > totalCount) {
+        totalCount = Number(postJson.data.totalCount)
+      }
+      const pageItems = parseChannelsPostList(postJson)
+      lastPageLen = Array.isArray(postJson?.data?.list) ? postJson.data.list.length : pageItems.length
+      if (lastPageLen === 0) break
+      let added = 0
+      for (const item of pageItems) {
+        if (seenIds.has(item.platformArticleId)) continue
+        seenIds.add(item.platformArticleId)
+        allItems.push(item)
+        added++
+      }
+      if (added === 0 || lastPageLen < pageSize) break
+      if (totalCount > 0 && allItems.length >= totalCount) break
+    }
   }
   catch (err) {
-    return {
-      ok: false,
-      at: new Date().toISOString(),
-      source,
-      message: `无法连接视频号助手（${err instanceof Error ? err.message : String(err)}），请先登录 channels.weixin.qq.com`,
+    if (allItems.length === 0) {
+      return {
+        ok: false,
+        at: new Date().toISOString(),
+        source,
+        message: `无法连接视频号助手（${err instanceof Error ? err.message : String(err)}），请先登录 channels.weixin.qq.com`,
+      }
     }
   }
 
-  if (postJson?.errCode !== 0) {
-    return {
-      ok: false,
-      at: new Date().toISOString(),
-      source,
-      message: postJson?.errMsg || '视频号登录态已失效，请重新登录 channels.weixin.qq.com',
-    }
-  }
+  const truncated = (totalCount > 0 && allItems.length < totalCount)
+    || (pagesFetched === maxPages && lastPageLen === pageSize)
 
   const [totalJson, trendJson] = await Promise.all([
     postChannels('/micro/statistic/cgi-bin/mmfinderassistant-bin/statistic/get-finder-total-statics', {}).catch(() => null),
     postChannels('/micro/statistic/cgi-bin/mmfinderassistant-bin/statistic/fans_trend', {}).catch(() => null),
   ])
 
-  const items = parseChannelsPostList(postJson)
   const audience = parseChannelsAudience(totalJson, trendJson)
   const capturedAt = new Date().toISOString()
 
@@ -131,9 +165,9 @@ export async function syncChannels(source = 'extension', { hubUrl = '' } = {}) {
     platform: 'wechat_channels',
     source,
     capturedAt,
-    items,
-    audience,
+    items: allItems,
   }
+  if (audience) payload.audience = audience
 
   const localResult = await ingestLocalPayload(payload)
 
@@ -148,12 +182,26 @@ export async function syncChannels(source = 'extension', { hubUrl = '' } = {}) {
     catch {}
   }
 
+  const notes = []
+  if (audience) {
+    notes.push(`粉丝 ${audience.totalFollowers}`)
+    if (audience.netGain30d === undefined) notes.push('净增未更新')
+  }
+  else {
+    notes.push('粉丝数据未更新，保留上次记录')
+  }
+  if (truncated) {
+    notes.push(totalCount > 0 ? `仅同步前 ${allItems.length}/${totalCount} 条` : `仅同步前 ${allItems.length} 条，仍有更早视频未拉取`)
+  }
   const status = {
     ok: true,
     at: capturedAt,
     source,
     accepted: localResult.accepted,
-    message: `视频号同步成功：${localResult.accepted} 条视频 · 粉丝 ${audience.totalFollowers}`,
+    truncated,
+    totalCount,
+    audienceUpdated: Boolean(audience),
+    message: `视频号同步成功：${localResult.accepted} 条视频 · ${notes.join(' · ')}`,
   }
   await chrome.storage.local.set({ lastChannelsSync: status })
   chrome.runtime.sendMessage({ type: 'C7S_DATA_UPDATED', at: status.at }).catch(() => {})

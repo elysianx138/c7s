@@ -1316,4 +1316,117 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.ok(!manifest.host_permissions.includes('https://channels.weixin.qq.com/*'))
     assert.ok(manifest.optional_host_permissions.includes('https://channels.weixin.qq.com/*'))
   })
+
+  it('#10-#13 fixes web allowlist, legacy note migration, channels pagination, and audience preservation', async t => {
+    const { answerDashboard, demoPlatform } = await import('../extension/demo-handoff.js')
+    const { emptyDb, migrateLegacyNotesToPlatform, readLocalDb, ingestLocalPayload } = await import('../extension/local-store.js')
+    const { parseChannelsAudience, syncChannels } = await import('../extension/channels-adapter.js')
+
+    const prevChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    const prevFetch = globalThis.fetch
+    t.after(() => {
+      if (prevChrome) Object.defineProperty(globalThis, 'chrome', prevChrome)
+      else delete globalThis.chrome
+      globalThis.fetch = prevFetch
+    })
+
+    // #10: demoPlatform and answerDashboard accept wechat_note and wechat_channels
+    assert.equal(demoPlatform('https://eidooc.com/c7s/#c7s-sync-wechat_note-123'), 'wechat_note')
+    assert.equal(demoPlatform('https://eidooc.com/c7s/#c7s-sync-wechat_channels-456'), 'wechat_channels')
+    const origin = 'https://eidooc.com'
+    const url = origin + '/c7s/'
+    const sender = { origin, url, frameId: 0, tab: { url } }
+    let backing = emptyDb()
+    backing.snapshots = [
+      { id: 'n1', capturedAt: '2026-12-20T00:00:00.000Z', source: 'extension', platform: 'wechat', platformArticleId: '888', articleSlug: 'ext:wechat:888', title: 'Old Note', publishedAt: '2026-12-19', url: '', metrics: { views: 30 } },
+      { id: 'c1', capturedAt: '2026-12-20T00:00:00.000Z', source: 'extension', platform: 'wechat_channels', platformArticleId: '999', articleSlug: 'ext:wechat_channels:999', title: 'Video 1', publishedAt: '2026-12-19', url: '', metrics: { views: 100 } },
+    ]
+    backing.notesBySlug = { 'ext:wechat:888': 'my note' }
+    backing.audienceByPlatform.wechat_channels = { totalFollowers: 50, netGain30d: 4, genders: [], ages: [], provinces: [] }
+
+    globalThis.chrome = {
+      storage: {
+        local: {
+          get: async key => {
+            if (typeof key === 'string' && key.startsWith('c7sView:')) return { [key]: true }
+            return { c7sDb: structuredClone(backing) }
+          },
+          set: async obj => {
+            if (obj.c7sDb) backing = structuredClone(obj.c7sDb)
+          },
+        },
+      },
+      runtime: { sendMessage: async () => ({ ok: true }) },
+    }
+
+    // #11: migrating legacy note rewrites platform, slug, and note key idempotently
+    const mig = await migrateLegacyNotesToPlatform(['888'])
+    assert.equal(mig.migrated, 1)
+    const afterMig = await readLocalDb()
+    assert.equal(afterMig.snapshots.find(s => s.platformArticleId === '888').platform, 'wechat_note')
+    assert.equal(afterMig.snapshots.find(s => s.platformArticleId === '888').articleSlug, 'ext:wechat_note:888')
+    assert.equal(afterMig.notesBySlug['ext:wechat_note:888'], 'my note')
+    assert.equal(afterMig.notesBySlug['ext:wechat:888'], undefined)
+    assert.equal((await migrateLegacyNotesToPlatform(['888'])).migrated, 0)
+
+    // #10: answerDashboard returns summaries for both wechat_note and wechat_channels
+    const noteView = await answerDashboard({ type: 'C7S_VIEW', platform: 'wechat_note' }, sender)
+    const chView = await answerDashboard({ type: 'C7S_VIEW', platform: 'wechat_channels' }, sender)
+    assert.equal(noteView.platform, 'wechat_note')
+    assert.equal(noteView.kpi.totalViews, 30)
+    assert.equal(chView.platform, 'wechat_channels')
+    assert.equal(chView.kpi.totalViews, 100)
+
+    // #13: failed audience endpoints return null and preserve prior followers
+    assert.equal(parseChannelsAudience(null, null), null)
+    assert.equal(parseChannelsAudience({ errCode: -1 }, { errCode: 0, data: { netAdd: [5] } }), null)
+
+    // #12 + #13: syncChannels paginates, reports truncation, and preserves prior followers on audience error
+    const pages = []
+    globalThis.fetch = async (reqUrl, opts) => {
+      const body = JSON.parse(opts?.body || '{}')
+      if (reqUrl.includes('/post/post_list')) {
+        pages.push(body.currentPage)
+        return Response.json({
+          errCode: 0,
+          data: {
+            totalCount: 5,
+            list: [
+              { objectId: `v_${body.currentPage}_a`, createTime: 1793404800, readCount: 10, desc: { description: 'A' } },
+              { objectId: `v_${body.currentPage}_b`, createTime: 1793404800, readCount: 20, desc: { description: 'B' } },
+            ],
+          },
+        })
+      }
+      throw new Error('stats offline')
+    }
+    const syncRes = await syncChannels('extension', { pageSize: 2, maxPages: 2 })
+    assert.equal(syncRes.ok, true)
+    assert.deepEqual(pages, [1, 2])
+    assert.equal(syncRes.accepted, 4)
+    assert.equal(syncRes.truncated, true)
+    assert.equal(syncRes.audienceUpdated, false)
+    assert.match(syncRes.message, /保留上次记录/)
+    assert.match(syncRes.message, /4\/5/)
+
+    const finalDb = await readLocalDb()
+    assert.equal(finalDb.audienceByPlatform.wechat_channels.totalFollowers, 50)
+    assert.equal(finalDb.audienceByPlatform.wechat_channels.netGain30d, 4)
+
+    // Partial audience update keeps prior netGain30d when trend fails
+    await ingestLocalPayload({
+      platform: 'wechat_channels',
+      capturedAt: '2026-12-20T01:00:00.000Z',
+      items: [],
+      audience: parseChannelsAudience({ errCode: 0, data: { fansNum: '62' } }, null),
+    })
+    const partialDb = await readLocalDb()
+    assert.equal(partialDb.audienceByPlatform.wechat_channels.totalFollowers, 62)
+    assert.equal(partialDb.audienceByPlatform.wechat_channels.netGain30d, 4)
+
+    // #10: connect.js names include wechat_note and wechat_channels
+    const connectSrc = readFileSync(join(extensionDir, 'connect.js'), 'utf8')
+    assert.match(connectSrc, /wechat_note:\s*'贴图号'/)
+    assert.match(connectSrc, /wechat_channels:\s*'视频号'/)
+  })
 })
