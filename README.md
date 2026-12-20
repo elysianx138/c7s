@@ -53,6 +53,10 @@
 
 ## Quick Start
 
+> **Single Dashboard Entry**: Open **[https://eidooc.com/c7s/](https://eidooc.com/c7s/)** — explore synthetic demo data without installing anything; once the extension is installed and authorized via **Connect existing data** or **Sync Now**, the same page displays your local real metrics (click **MCP → Copy setup prompt** in the topbar to let your AI configure MCP automatically).
+> - **Browser Extension (`c7s`)**: Handles data collection, local storage, consent gating, and offline notes/backups.
+> - **Local Mirror (`127.0.0.1:8810`)**: Optional background file mirror so local MCP reads `data/metrics.json`—not required for daily viewing.
+
 ### Option 0: Ask Your AI Agent to Install It (Recommended)
 
 Paste this prompt into **Claude Code, Cursor, Codex, or Antigravity**—your AI will clone the repo, wire up the zero-dependency MCP server automatically, and hand you the exact folder to load into Chrome/Edge:
@@ -85,8 +89,8 @@ The Chrome / Edge extension works out of the box—**no Node.js installation or 
    - Click **Load unpacked** and select the unzipped folder (or the **`extension/`** directory in this repo).
 3. **Sync 𝕏 (Twitter)**
    - Sign in to [x.com](https://x.com/) in the same browser;
-   - Open **c7s** → **Open Dashboard**, switch to the **𝕏** tab, and click **Sync Now** (or switch the topbar toggle to **EN** / **中文** anytime);
-   - Grant the on-demand permission prompt (`cookies` + `https://x.com/*`) once to pull your original posts, 15 Creator Analytics metrics, and verified/active follower ratios locally.
+   - Open **c7s** → **打开网页看板** ([eidooc.com/c7s](https://eidooc.com/c7s/)), click **Connect existing data** or **Sync Now** once to authorize, switch to the **𝕏** tab, and click **Sync Now** (toggle **EN** / **中文** anytime);
+   - Grant the on-demand permission prompt (`cookies` + `https://x.com/*`) once to pull your original posts, 15 Creator Analytics metrics, and verified/active follower ratios locally. Offline notes and JSON backups stay under **更多设置 → 本地备注与备份** in the popup.
 4. **Sync WeChat Official Account (Optional)**
    - Sign in to [WeChat MP (`mp.weixin.qq.com`)](https://mp.weixin.qq.com/) in the same browser;
    - Switch to the **WeChat** tab and click **Sync Now** (or enable optional background auto-sync every 30m / 1h / 4h in the extension popup).

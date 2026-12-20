@@ -2,6 +2,7 @@
   "manifest_version": 3,
   "name": "c7s",
   "version": "1.2.0",
+  "homepage_url": "https://github.com/elysianx138/c7s",
   "description": "c7s 创作者本地数据看板与同步插件：纯本地存储、零云端上传，一键同步微信公众号与 𝕏 (Twitter) 数据",
   "permissions": [
     "storage",
