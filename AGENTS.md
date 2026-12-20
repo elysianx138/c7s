@@ -24,3 +24,9 @@ description: c7s (Creator Analytics) workspace guardrails for multi-platform WeC
 ## 4. 环境命令与发布纪律
 - **PowerShell 5.1 语法**：命令串联一律使用 `;` 并检查 `$LASTEXITCODE`，禁止使用 `&&` 或 `||`。
 - **隐私与分支保护**：`data/` 与 `local-logs/` 永不入库；未经用户明确确认不执行 `git commit` / `git push`；不擅自使用 `--admin` 绕过 GitHub 分支保护规则。
+
+## 5. 分支、版本、PR 与审查契约（Codex / Gemini 通用）
+- **Atomic PR 与短分支**：一个分支、一个 PR 只解决一件事并附带测试；多层大需求拆为 Stacked PRs，禁止把部署脚本、新平台适配和文案调整混进同一个 PR。
+- **Conventional Commits 与 SemVer**：提交消息用 `feat:` / `fix:` / `chore:` 等前缀；功能分支**禁止**顺手修改 `package.json` 或 `extension/manifest.json` 版本号，发版统一由独立的 Release PR/commit 同步更新所有版本源（含 UI 角标）。
+- **PR 描述契约**：开 PR 必须按 `.github/pull_request_template.md` 填写，顶部勾选 **Ship / Show / Ask**，给出 **Context Map**（改动文件表、故意未改项、审查重点），并注明跳过 `web/*`、`pages-dist/*` 等构建产物以免 AI 重复通读。
+- **Actionable Review（抓大放小）**：审查使用 **Conventional Comments**（区分 `issue (blocking)`、`suggestion (non-blocking)`、`nitpick`），仅对 `blocking` 与高危契约卡门禁，不扣风格细节；每条需修复的发现必须附精确 `file:line` 锚点、根因与验收标准，让修复方无需重读整仓即可定位。
