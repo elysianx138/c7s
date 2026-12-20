@@ -27,6 +27,7 @@
   <a href="#quick-start">Quick Start</a> ·
   <a href="#core-capabilities">Core Capabilities</a> ·
   <a href="#permissions--privacy-transparency">Permissions &amp; Privacy</a> ·
+  <a href="#engineering-guarantees">Reliability &amp; Security</a> ·
   <a href="#ai-workflow--local-mcp-server">AI &amp; MCP Server</a> ·
   <a href="#architecture">Architecture</a>
 </p>
@@ -78,7 +79,7 @@ Please install and set up c7s (https://github.com/elysianx138/c7s) for me by fol
 The Chrome / Edge extension works out of the box—**no Node.js installation or `npm install` required**.
 
 1. **Get the extension**
-   - **Download release (recommended)**: Grab `c7s-extension-v1.3.0.zip` from [GitHub Releases](https://github.com/elysianx138/c7s/releases) and unzip it;
+   - **Download release (recommended)**: Grab `c7s-extension-v1.3.1.zip` from [GitHub Releases](https://github.com/elysianx138/c7s/releases) and unzip it;
    - **Or clone this repo**:
      ```bash
      git clone https://github.com/elysianx138/c7s.git
@@ -102,10 +103,25 @@ The Chrome / Edge extension works out of the box—**no Node.js installation or 
 | Module | What It Does |
 | :--- | :--- |
 | **Same-Origin Multi-Platform Sync** | **WeChat Ecosystem**: Batch-first pagination across published Official Account articles (completion rate, post-read follows, 30D Ad Revenue / eCPM, demographics), separated **Image Notes (`wechat_note`)** sub-tab sharing account demographics without double counting, and optional on-demand **WeChat Channels (`channels`)** sync.<br />**𝕏 (Twitter)**: GraphQL pagination for public posts (lightweight default cap of `90D / 5 pages / 200 items` prioritizing non-replies to protect large accounts), plus `contentPageQuery` (15 Creator Analytics metrics: impressions, bookmarks, detail expands, profile visits, URL clicks, follows) and `accountOverviewDailyQuery` (verified follower share & 24h active followers). |
-| **Objective Multi-View Dashboard** | Switch seamlessly between **Overview** (cross-platform side-by-side), **WeChat** (dedicated **Articles / Image Notes / Channels** sub-tabs, `Views × Completion` quadrant, dual `Revenue & Ads / Views Trend` chart), and **𝕏** (`Impressions × Bookmark Rate` quadrant, Engagement & Conversion Funnel, post-type filter hiding replies by default). Includes `All / 30D / 7D` slicing, cross-day **Movers** (long-tail >7D badges), paginated metrics table (`20/50/100`), and instant **EN / 中文** switching. |
+| **Objective Multi-View Dashboard** | Switch seamlessly between **Overview** (cross-platform side-by-side), **WeChat** (dedicated **Articles / Image Notes / Channels** sub-tabs, `Views × Completion` quadrant, dual `Revenue & Ads / Views Trend` chart), and **𝕏** (`Impressions × Bookmark Rate` quadrant, Engagement & Conversion Funnel, post-type filter hiding replies by default). Includes `All / 30D / 7D` slicing, cross-day **Movers** (long-tail >7D badges), paginated metrics table (`20/50/100`), and **EN / 中文** parity across dashboard, popup, and consent pages (shared `c7s-lang`). |
 | **Inline Post / Article Drawer** | Click any row or quadrant dot to expand in place: benchmark multipliers against your own median/average, cross-day impression/view history sparkline, private local experiment notes, and direct link to the original post. |
 | **Privacy Mode & Portable Exports** | One-click **Privacy / Screen-share Mode (👁)** blurs sensitive follower counts and revenue figures before screenshots or demos. Export **Summary Cards (PNG)**, **Metrics Tables (CSV)**, **Markdown Reports**, and **Full JSON Backups / Restores**. |
 | **AI & Local MCP Integration** | Click **Copy for AI** to put a high-density Markdown context (honoring privacy blur) on your clipboard—zero setup. Or attach the zero-dependency **MCP Server** so Claude Desktop, Cursor, or Codex can query `platform: "x" \| "wechat"` natively. |
+
+---
+
+## Engineering Guarantees
+
+Built to fail closed, never silently drop or corrupt creator history, and survive concurrent local-agent access — guarded by a **45-test zero-dependency suite including negative fault-injection gates** (`node --test tests/c7s.test.mjs`):
+
+| Guarantee | What It Enforces |
+| :--- | :--- |
+| **Canonical Primary-Key Identity** | Strict `(platform, platformArticleId)` matching with WeChat single-article `_1` normalization. Multi-article siblings (`42` vs `42_2`) and duplicate titles never collide; fuzzy title auto-binding is disabled while unique legacy slugs remain continuous across upgrades. |
+| **Fail-Closed Validation & Partial-Sync Preservation** | Backup imports validate snapshot shape, identity, and `metrics` before writing; corrupted mirror JSON throws instead of overwriting history. Failed sub-requests (WeChat audience/revenue, X `contentPageQuery` / `accountOverviewDailyQuery`, missing timeline `bookmark_count`) preserve prior valid metrics while explicit `0` values still update. Pagination errors surface explicit `partial` / `truncated` warnings on both single-platform and overview syncs. |
+| **Cross-Process Locking & Atomic Writes** | Both mirror HTTP writes and MCP stdio mutations share an advisory file lock (`openSync(..., 'wx')` with Windows NTFS `EPERM`/`EACCES` backoff and stale-lock reclamation) plus PID-timestamp unique temp files and atomic `renameSync`. |
+| **Explicit-Origin Mirror & Optional Bearer Auth** | The local loopback mirror rejects wildcard CORS and untrusted browser extensions; only loopback origins and explicit `C7S_ALLOWED_ORIGINS` are permitted, with optional `C7S_MIRROR_TOKEN` (`Authorization: Bearer`, `timingSafeEqual`). A `no-cors` health probe distinguishes CORS rejections from an offline mirror and surfaces auth warnings in the dashboard. |
+| **Stale-Response Guard & Output Escaping** | Monotonic request sequencing (`dashboardFetchSeq`) drops out-of-order platform fetches on rapid tab switches. Dynamic log sources, platform badges, and chart labels are HTML-escaped before insertion. |
+| **Strict MCP Schema Enforcement** | `server/mcp.mjs` validates required keys, types, and `platform` enums before execution — omitting `note` in `save_article_note` fails instead of clearing the note (only explicit `""` clears it). |
 
 ---
 
@@ -208,7 +224,7 @@ flowchart LR
 
 ```text
 c7s/
-├── extension/          # Standalone Chrome / Edge MV3 extension (popup, dashboard, local-store, x-adapter.js, channels-adapter.js)
+├── extension/          # Standalone Chrome / Edge MV3 extension (popup, dashboard, local-store, mirror-client.js, x-adapter.js, channels-adapter.js)
 ├── server/             # Zero-dependency Node.js (>=22) backend: MCP stdio server (mcp.mjs), local mirror (index.mjs), store (store.mjs)
 ├── web/                # Frontend dashboard served by the optional local Node mirror
 ├── tests/              # Zero-dependency automated test & security invariant gate (node --test tests/c7s.test.mjs)
@@ -235,6 +251,8 @@ Environment variables:
 - `C7S_DATA_FILE` (or `ANALYTICS_DB`): Path to your JSON metrics file (default: `data/metrics.json`)
 - `ARTICLES_DIR`: Path to local Markdown article drafts (default: parent workspace `articles/`)
 - `ANALYTICS_PORT`: Local HTTP mirror port (default: `8810`)
+- `C7S_ALLOWED_ORIGINS`: Comma-separated explicit extension origins permitted to call `/api/*` (e.g. `chrome-extension://<your-extension-id>`)
+- `C7S_MIRROR_TOKEN`: Optional Bearer token required on all `/api/*` endpoints except `/api/health` (configure the matching token in the extension popup under **More settings → Mirror token**)
 
 </details>
 

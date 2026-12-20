@@ -10,6 +10,7 @@ c7s (`Creator Analytics`) runs 100% locally with zero third-party cloud uploads,
 - [extension/manifest.json](./extension/manifest.json): Chrome/Edge MV3 manifest declaring `storage`, `unlimitedStorage`, `alarms`, `tabs`, `https://mp.weixin.qq.com/*`, `http://127.0.0.1:8810/*`, and optional `cookies` + `https://x.com/*` (X sync) and `https://channels.weixin.qq.com/*` (WeChat Channels sync).
 - [extension/background.js](./extension/background.js): Extension service worker handling batch WeChat Official Account pagination, completion rates, publisher ad revenue, audience persona sync, and X / Channels sync orchestration.
 - [extension/channels-adapter.js](./extension/channels-adapter.js): Same-origin WeChat Channels adapter fetching post metrics and audience summary.
+- [extension/mirror-client.js](./extension/mirror-client.js): Shared loopback mirror client attaching optional `Authorization: Bearer` tokens, distinguishing CORS rejections from offline mirror via `no-cors` health probe, and surfacing explicit rejection warnings.
 - [extension/x-adapter.js](./extension/x-adapter.js): Same-origin X (Twitter) GraphQL adapter fetching timeline tweets (`UserOriginalsTimeline`), creator 15-metric analytics (`contentPageQuery`), and follower quality (`accountOverviewDailyQuery`).
 - [extension/local-store.js](./extension/local-store.js): Browser-side multi-platform local storage engine (`c7sDb`), cross-day delta calculation, long-tail detection, 14-day trend series, and JSON backup import/export.
 - [extension/dashboard.html](./extension/dashboard.html): Standalone extension analytics dashboard UI (cross-platform Overview, polymorphic WeChat & X views, log-scale quadrants, dual-tab trends, inline drawers, privacy blur mode, PNG/CSV/Markdown/JSON exports, and one-click Copy for AI).
@@ -32,6 +33,14 @@ Run with `node server/mcp.mjs` (Node.js >= 22.0.0). Env vars: `C7S_DATA_FILE` (o
 - **Resources (4)**: `c7s://wechat/overview`, `c7s://wechat/articles`, `c7s://wechat/movers`, `c7s://x/overview`.
 - **Prompts (3)**: `morning-brief`, `topic-experiment`, `monthly-review`.
 
+## Security & Reliability Contract
+
+- **Canonical identity**: Strict `(platform, platformArticleId)` matching (`_1` single-article normalization); no fuzzy title merging; unique legacy slug continuity.
+- **Fail-closed storage**: Corrupted mirror JSON refuses overwrite; backup imports validate snapshot identity and `metrics` before write; cross-process `withLock` (`openSync(..., 'wx')` + atomic temp rename) prevents lost updates between HTTP mirror and MCP stdio.
+- **Loopback mirror auth**: Explicit `C7S_ALLOWED_ORIGINS` allowlist + optional `C7S_MIRROR_TOKEN` (`timingSafeEqual`); arbitrary websites and unlisted extensions receive `403`.
+- **MCP validation**: Required keys, types, and `platform` enum validated before execution; `save_article_note` only clears notes on explicit `""`.
+- **Partial-sync fidelity**: Failed sub-requests preserve prior valid metrics (`preserveDeepMetrics`, omitted-field merging) while explicit `0` values still update; `partial` / `truncated` / `mirrorWarning` propagate to the dashboard.
+
 ## Automated Setup Instructions for AI Agents
 
 When a user asks you to download, install, or configure `c7s`, execute these steps in order:
@@ -52,5 +61,5 @@ When a user asks you to download, install, or configure `c7s`, execute these ste
 
 ## Optional
 
-- [package.json](./package.json): Repository metadata (`v1.3.0`) and optional Node HTTP startup scripts (`start`, `start:bg`, `start:no-browser`).
+- [package.json](./package.json): Repository metadata (`v1.3.1`) and optional Node HTTP startup scripts (`start`, `start:bg`, `start:no-browser`).
 - [web/index.html](./web/index.html): Static frontend served by the optional local Node server (`server/index.mjs`).

@@ -27,6 +27,7 @@
   <a href="#快速开始">快速开始</a> ·
   <a href="#核心功能">核心功能</a> ·
   <a href="#权限与隐私透明表">权限与隐私</a> ·
+  <a href="#工程保障与数据可靠性">工程保障</a> ·
   <a href="#ai-协作与本地-mcp-server">AI 与 MCP</a> ·
   <a href="#系统架构">系统架构</a>
 </p>
@@ -78,7 +79,7 @@
 浏览器扩展开箱即用，**无需安装 Node.js 或执行 `npm install`**。
 
 1. **获取扩展（二选一）**
-   - **直接下载安装包（推荐）**：前往 [GitHub Releases](https://github.com/elysianx138/c7s/releases) 下载最新 `c7s-extension-v1.3.0.zip` 并解压到本地目录；
+   - **直接下载安装包（推荐）**：前往 [GitHub Releases](https://github.com/elysianx138/c7s/releases) 下载最新 `c7s-extension-v1.3.1.zip` 并解压到本地目录；
    - **或克隆仓库**：
      ```bash
      git clone https://github.com/elysianx138/c7s.git
@@ -102,10 +103,25 @@
 | 模块 | 能力说明 |
 | :--- | :--- |
 | **多平台同源同步** | **微信生态**：批量分页拉取全部历史公众号文章、完读率与读后涨粉、100 粉流量主近 30 日收益与曝光/点击/eCPM、粉丝与省市区画像；独立拆分**贴图号（`wechat_note`）**视图（复用画像但不重复计入总粉丝）；支持按需授权同步**视频号（`channels`）**内容与受众数据。<br />**𝕏 (Twitter)**：同源 GraphQL 分页拉取公开原创帖（默认 `90 天 / 5 页 / 200 条` 轻量上限保护大号，优先保留非评论内容），并为开启 Creator Analytics 的账号补充 `contentPageQuery`（15 项深度指标：曝光、书签、详情展开、主页访问、外链点击、贴内涨粉等）及 `accountOverviewDailyQuery`（蓝标粉占比、24h 活跃粉丝占比）。 |
-| **跨平台与多态看板** | 提供 **概览（Overview）** 跨平台对照、**微信** 视角（支持 **文章 / 贴图号 / 视频号** 子标签切换，阅读 × 完读率四象限、`收益与曝光` / `阅读趋势` 双 Tab 图表）与 **𝕏** 视角（曝光 × 书签/互动率四象限、互动转化漏斗、默认过滤评论的 `原创/串推/引用` 主视图且支持一键切回评论）；支持 `全部` / `近 30 天` / `近 7 天` 切片、长尾起量榜与明细表格分页（`上一页 / 下一页` + `20/50/100 条/页`），并支持顶部 **EN / 中文** 一键双语切换。 |
+| **跨平台与多态看板** | 提供 **概览（Overview）** 跨平台对照、**微信** 视角（支持 **文章 / 贴图号 / 视频号** 子标签切换，阅读 × 完读率四象限、`收益与曝光` / `阅读趋势` 双 Tab 图表）与 **𝕏** 视角（曝光 × 书签/互动率四象限、互动转化漏斗、默认过滤评论的 `原创/串推/引用` 主视图且支持一键切回评论）；支持 `全部` / `近 30 天` / `近 7 天` 切片、长尾起量榜与明细表格分页（`上一页 / 下一页` + `20/50/100 条/页`），看板、扩展弹窗与网页授权页均支持 **EN / 中文** 双语切换（共享 `c7s-lang`）。 |
 | **单篇/单帖行内抽屉** | 点击表格任意文章或推文即可原地展开：全盘均值对比倍率、跨日走势图、仅本地保存的实验备注，以及原文直达链接。 |
 | **隐私与资产导出** | 顶栏一键开启 **隐私/录屏模式（👁）** 模糊敏感金额与粉丝数（不影响公开推文互动）；支持导出 **复盘卡片（PNG）**、**明细表格（CSV）**、**复盘摘要（Markdown）** 与 **全量备份 / 导入恢复（JSON）**。 |
 | **AI 协同分析** | 顶栏一键 **「复制给 AI」** 生成结构化 Markdown 上下文（自动遵循隐私模式）；也可配置零依赖本地 **MCP Server** 让 Claude / Cursor / Codex 通过 `platform: "wechat" \| "x"` 直接查询双平台数据。 |
+
+---
+
+## 工程保障与数据可靠性
+
+面向长期资产沉淀与多进程 AI 协作设计，所有红线均由零依赖自动化测试与负面故障注入门禁守卫（`node --test tests/c7s.test.mjs`，**45/45 通过**）：
+
+| 保障维度 | 实现机制 |
+| :--- | :--- |
+| **规范主键与历史连续性** | 严格按 `(platform, platformArticleId)` 匹配并对微信单图文 `_1` 归一化；多图文（`42` 与 `42_2`）及同名内容绝不错误合并，移除按标题模糊自动绑定，同时为历史唯一 slug 保留升级连续性并避免歧义合并。 |
+| **故障关闭与部分同步保真** | 备份导入写入前逐条校验快照结构、身份键与 `metrics`；镜像 JSON 损坏直接抛错禁止覆写历史。画像/收益/X 深度分析或时间线缺失 `bookmark_count` 时保留历史有效值（显式 `0` 仍可正常更新）；分页中断在单平台与总览同步中均透传 `partial` / `truncated` 警告。 |
+| **跨进程文件锁与原子写入** | 镜像 HTTP 与 MCP stdio 共享文件互斥锁（`openSync(..., 'wx')`，兼容 Windows NTFS `EPERM`/`EACCES` 退避与残留锁回收），配合 PID+时间戳唯一临时文件与原子 `renameSync`，杜绝跨进程丢更新。 |
+| **显式来源白名单与可选令牌鉴权** | 本地镜像拒绝通配符 CORS 与任意未知扩展来源，仅放行本地回环与显式 `C7S_ALLOWED_ORIGINS`，并支持可选 `C7S_MIRROR_TOKEN`（`Authorization: Bearer` + `timingSafeEqual`）；通过 `no-cors` 健康探测区分「CORS 拒绝」与「镜像离线」，绝不静默丢弃镜像告警。 |
+| **防乱序竞态与输出转义** | 看板拉取采用递增请求序号（`dashboardFetchSeq`）丢弃快速切换平台时的过期响应；同步日志来源、平台徽章与图表横轴日期均经 `escapeHtml` 转义渲染。 |
+| **MCP 严格输入 Schema 校验** | `server/mcp.mjs` 执行必填字段、类型与 `platform` 枚举校验；`save_article_note` 缺失 `note` 会直接报错而非误清空备注（仅显式空串 `""` 清空）。 |
 
 ---
 
@@ -214,7 +230,7 @@ flowchart LR
 
 ```text
 c7s/
-├── extension/          # Chrome / Edge MV3 独立扩展（含 popup、跨平台看板、local-store 与微信/视频号/X 同步适配）
+├── extension/          # Chrome / Edge MV3 独立扩展（含 popup、跨平台看板、local-store、mirror-client.js 与微信/视频号/X 同步适配）
 ├── server/             # 零依赖 Node.js (>=22) 服务端：MCP stdio server (mcp.mjs)、本地镜像 (index.mjs)、存储引擎 (store.mjs)
 ├── web/                # 可选本地 Node 服务对应的前端静态页面
 ├── tests/              # 零依赖自动化测试与不变量门禁（node --test tests/c7s.test.mjs）
@@ -241,6 +257,8 @@ node server/index.mjs
 - `C7S_DATA_FILE`（或 `ANALYTICS_DB`）：自定义本地 JSON 数据文件路径，默认为 `data/metrics.json`
 - `ARTICLES_DIR`：自定义本地文章原稿目录，默认为上级工作区下的 `articles/`
 - `ANALYTICS_PORT`：自定义本地 HTTP 镜像端口，默认为 `8810`
+- `C7S_ALLOWED_ORIGINS`：逗号分隔的显式允许扩展来源（如 `chrome-extension://<你的扩展ID>`）
+- `C7S_MIRROR_TOKEN`：可选的 Bearer 鉴权令牌（除 `/api/health` 外所有 `/api/*` 接口校验，扩展端在弹窗「更多设置 → 镜像令牌」填写同值即可）
 
 </details>
 
