@@ -1,4 +1,5 @@
 import { ingestLocalPayload } from './local-store.js'
+import { postToMirror } from './mirror-client.js'
 
 export const X_WEB_BEARER = 'AAAAAAAAAAAAAAAAAAAAANRILgAAAAAAnNwIzUejRCOuH5E6I8xnZz4puTs%3D1Zv7ttfk8LF81IUq16cHjhLTvJu4FA33AGWWjCpTnA'
 
@@ -793,24 +794,20 @@ export async function syncX(
 
   const localResult = await ingestLocalPayload(payload)
 
-  // Silent mirror to optional local Node HTTP server (same endpoint as WeChat)
-  try {
-    await fetch(`${hubUrl.replace(/\/$/, '')}/api/ingest`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-    })
-  }
-  catch {}
+  // Optional mirror to local Node HTTP server (same endpoint as WeChat); surface 401/403/5xx rejections
+  const mirrorRes = await postToMirror(hubUrl, payload)
+  const mirrorWarning = mirrorRes.warning || ''
 
   const hasDeepMetrics = analyticsMap.size > 0
+  const mirrorStr = mirrorWarning ? ` · ${mirrorWarning}` : ''
   const status = {
     ok: true,
     at: new Date().toISOString(),
     source,
     accepted: localResult.accepted,
     hasAnalyticsMetrics: hasDeepMetrics,
-    message: `𝕏 同步成功：${localResult.accepted} 条原创帖${hasDeepMetrics ? '（含展开/主页/涨粉深度指标）' : ''}`,
+    ...(mirrorWarning ? { mirrorWarning } : {}),
+    message: `𝕏 同步成功：${localResult.accepted} 条原创帖${hasDeepMetrics ? '（含展开/主页/涨粉深度指标）' : ''}${mirrorStr}`,
   }
   await chrome.storage.local.set({ lastSyncX: status })
   chrome.runtime.sendMessage({ type: 'C7S_DATA_UPDATED', at: status.at, platform: 'x' }).catch(() => {})

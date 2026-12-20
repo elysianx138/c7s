@@ -1,5 +1,6 @@
 import { handleDemoNavigation, answerDashboard } from './demo-handoff.js'
 import { syncChannels } from './channels-adapter.js'
+import { postToMirror } from './mirror-client.js'
 import { importLocalDbBackup, ingestLocalPayload, migrateLegacyNotesToPlatform, saveLocalNote } from './local-store.js'
 import { hasXPermission, syncX } from './x-adapter.js'
 
@@ -821,18 +822,21 @@ async function syncWechat(source = 'extension') {
     noteAccepted = noteResult.accepted
   }
 
-  // 2. Optional mirror: if local Node.js dev server is running, silently sync a copy
-  try {
-    await postToHub(settings.hubUrl, payload)
-    if (notePayload) await postToHub(settings.hubUrl, notePayload)
+  // 2. Optional mirror: if local Node.js dev server is running, sync with auth headers and surface rejections
+  let mirrorWarning = ''
+  const wxMirror = await postToMirror(settings.hubUrl, payload)
+  if (wxMirror.warning) mirrorWarning = wxMirror.warning
+  if (notePayload) {
+    const noteMirror = await postToMirror(settings.hubUrl, notePayload)
+    if (!mirrorWarning && noteMirror.warning) mirrorWarning = noteMirror.warning
   }
-  catch {}
 
   const withViews = articleItems.filter(i => Number(i.views || 0) > 0).length
   const hasPersona = (audience?.genders?.length || audience?.ages?.length || audience?.provinces?.length) > 0
   const revStr = revenue?.enabled ? ` · 收益 ¥${Number(revenue.total30d || 0).toFixed(2)}` : ''
   const noteStr = noteAccepted > 0 ? ` + ${noteAccepted} 篇贴图` : ''
   const partialStr = isPartial ? `（部分失败：${partialWarnings.join('、') || '分页中断'}）` : ''
+  const mirrorStr = mirrorWarning ? ` · ${mirrorWarning}` : ''
   const status = {
     ok: true,
     partial: isPartial,
@@ -840,7 +844,8 @@ async function syncWechat(source = 'extension') {
     source,
     accepted: localResult.accepted + noteAccepted,
     noteAccepted,
-    message: `${isPartial ? '部分同步' : '同步成功'}：${localResult.accepted} 篇长文（${withViews} 篇有阅读）${noteStr}${hasPersona ? ' + 画像' : ''}${revStr}${partialStr}`,
+    ...(mirrorWarning ? { mirrorWarning } : {}),
+    message: `${isPartial ? '部分同步' : '同步成功'}：${localResult.accepted} 篇长文（${withViews} 篇有阅读）${noteStr}${hasPersona ? ' + 画像' : ''}${revStr}${partialStr}${mirrorStr}`,
   }
   await chrome.storage.local.set({ lastSync: status, pendingPayloads: [] })
   await setBadge('OK', '#07c160')
