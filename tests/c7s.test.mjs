@@ -2008,4 +2008,27 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.equal(mirrorDb.notesBySlug['conflict-source'], 'source note')
     assert.equal(mirrorDb.notesBySlug['conflict-target'], 'target note')
   })
+
+  it('adds EN/ZH i18n toggle to popup and connect pages using shared c7s-lang key', () => {
+    const popupHtml = readFileSync(join(extensionDir, 'popup.html'), 'utf8')
+    const popupJs = readFileSync(join(extensionDir, 'popup.js'), 'utf8')
+    const connectHtml = readFileSync(join(extensionDir, 'connect.html'), 'utf8')
+    const connectJs = readFileSync(join(extensionDir, 'connect.js'), 'utf8')
+
+    assert.match(popupHtml, /id="btnLang"/)
+    assert.match(connectHtml, /id="btnLang"/)
+    assert.match(popupJs, /c7s-lang/)
+    assert.match(connectJs, /c7s-lang/)
+    assert.match(popupJs, /navigator\.language/)
+    assert.match(connectJs, /navigator\.language/)
+
+    const matchFormat = popupJs.match(/function formatSyncMessage\(message\) \{[\s\S]*?\n\}/)
+    assert.ok(matchFormat)
+    const fn = new Function('isEn', `${matchFormat[0]}\nreturn formatSyncMessage`)
+    const formatEn = fn(() => true)
+    const formatZh = fn(() => false)
+    const sample = '同步成功：44 篇长文（44 篇有阅读） + 3 篇贴图 + 画像 · 收益 ¥10.87'
+    assert.equal(formatZh(sample), sample)
+    assert.equal(formatEn(sample), 'Synced: 44 articles (44 with views) + 3 notes + audience · rev ¥10.87')
+  })
 })
