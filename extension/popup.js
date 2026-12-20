@@ -16,6 +16,8 @@ const statusCard = document.getElementById('statusCard')
 const wechatLabel = document.getElementById('wechatLabel')
 const moreLabel = document.getElementById('moreLabel')
 const scheduleLabel = document.getElementById('scheduleLabel')
+const mirrorTokenLabel = document.getElementById('mirrorTokenLabel')
+const mirrorTokenInput = document.getElementById('mirrorTokenInput')
 const linkWechatAdmin = document.getElementById('linkWechatAdmin')
 const trustTag = document.getElementById('trustTag')
 const ghStarTop = document.getElementById('ghStarTop')
@@ -67,6 +69,8 @@ function applyLang(nextLang) {
   }
   if (moreLabel) moreLabel.textContent = t('更多设置', 'More settings')
   if (scheduleLabel) scheduleLabel.textContent = t('定时自动拉取', 'Auto-sync interval')
+  if (mirrorTokenLabel) mirrorTokenLabel.textContent = t('镜像令牌', 'Mirror token')
+  if (mirrorTokenInput) mirrorTokenInput.placeholder = t('可选 Bearer Token', 'Optional Bearer token')
   if (scheduleSelect) {
     const labels = {
       0: t('仅手动', 'Manual only'),
@@ -233,6 +237,15 @@ scheduleSelect.addEventListener('change', async () => {
     intervalMinutes: Number(scheduleSelect.value),
   })
 })
+
+if (mirrorTokenInput) {
+  chrome.storage.local.get({ mirrorToken: '' }).then(({ mirrorToken }) => {
+    mirrorTokenInput.value = String(mirrorToken || '')
+  })
+  mirrorTokenInput.addEventListener('change', async () => {
+    await chrome.storage.local.set({ mirrorToken: mirrorTokenInput.value.trim() })
+  })
+}
 
 btnLang?.addEventListener('click', () => {
   applyLang(isEn() ? 'zh' : 'en')

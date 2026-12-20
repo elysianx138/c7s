@@ -29,13 +29,15 @@ async function sync(platform, includeX = false) {
     const hasX = await chrome.permissions.contains(xAccess)
     const wechat = await send('SYNC_NOW')
     const x = hasX ? await send('SYNC_X') : { ok: false, message: '未授权，已跳过' }
-    const hasPartial = Boolean(wechat.partial || x.partial)
+    const isPartial = result => Boolean(result.partial || result.truncated || result.audienceUpdated === false)
+    const hasIssue = result => !result.ok || isPartial(result) || Boolean(result.mirrorWarning)
     const describe = (name, result) => {
       if (!result.ok) return name + '未更新：' + (result.message || '同步失败')
-      if (result.partial) return name + '部分同步：' + (result.message || '部分数据未更新')
+      if (isPartial(result)) return name + (result.message || '部分同步') + (result.mirrorWarning && !String(result.message || '').includes(result.mirrorWarning) ? ` · ${result.mirrorWarning}` : '')
+      if (result.mirrorWarning) return name + '本地已同步，但' + result.mirrorWarning
       return name + '同步成功'
     }
-    const message = (wechat.ok && x.ok && !hasPartial)
+    const message = (!hasIssue(wechat) && !hasIssue(x))
       ? ''
       : [describe('公众号', wechat), describe('X', x)].join('\n')
     return { refresh: Boolean(wechat.ok || x.ok), message, results: { wechat, x } }
@@ -50,10 +52,12 @@ async function sync(platform, includeX = false) {
     ? 'SYNC_X'
     : (platform === 'wechat_channels' ? 'SYNC_CHANNELS' : 'SYNC_NOW')
   const result = await send(msgType)
-  const partial = Boolean(result.partial || result.truncated || result.audienceUpdated === false)
+  const partial = Boolean(result.partial || result.truncated || result.audienceUpdated === false || result.mirrorWarning)
   return {
     refresh: Boolean(result.ok),
-    message: result.ok ? (partial ? result.message || '' : '') : result.message || '同步失败',
+    message: result.ok
+      ? (partial ? (result.message || result.mirrorWarning || '') : '')
+      : result.message || '同步失败',
   }
 }
 

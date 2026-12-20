@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
@@ -2225,5 +2225,507 @@ describe('Issue regressions (#5, #6, #7)', () => {
     finally {
       globalThis.chrome = prevChrome
     }
+  })
+  it('#27,#28,#30 guards WeChat multi-article merge, failed revenue/audience zeroing, and pagination failures', () => {
+    const bgSrc = readFileSync(join(extensionDir, 'background.js'), 'utf8')
+    // #27: findExisting matches strictly by platformArticleId without falling back to appmsgid or title
+    const fnMatch = bgSrc.match(/function findExisting\(\{ platformArticleId, appmsgid, title \}\) \{[\s\S]*?\n  \}/)
+    assert.ok(fnMatch)
+    const byId = new Map([['42', { platformArticleId: '42', title: 'Same', views: 100 }]])
+    const byAppmsgId = new Map([['42', byId.get('42')]])
+    const byTitle = new Map([['Same', byId.get('42')]])
+    const findExisting = new Function('byId', 'byAppmsgId', 'byTitle', 'normTitle', `${fnMatch[0]}\nreturn findExisting`)(
+      byId, byAppmsgId, byTitle, t => String(t || '').replace(/\s+/g, '').trim(),
+    )
+    assert.equal(findExisting({ platformArticleId: '42_2', appmsgid: '42', title: 'Same' }), null)
+    assert.equal(findExisting({ platformArticleId: '42', appmsgid: '42', title: 'Same' }).views, 100)
+
+    // #28 & #30: partial flags and non-zeroing guards
+    assert.match(bgSrc, /if \(!hadValidResponse\) \{\s*return \{ revenue: null, failed: true, samples \}/)
+    assert.match(bgSrc, /partialWarnings\.push\('发布列表分页中断'\)/)
+    assert.match(bgSrc, /partialWarnings\.push\('群发列表分页中断'\)/)
+    assert.match(bgSrc, /\.\.\.\(audience \? \{ audience \} : \{\}\)/)
+    assert.match(bgSrc, /\.\.\.\(revenue \? \{ revenue \} : \{\}\)/)
+  })
+
+  it('#51 preserves omitted audience fields in both stores while allowing explicit zero updates', async () => {
+    const { ingestLocalPayload, readLocalDb } = await import('../extension/local-store.js')
+    const prevChrome = globalThis.chrome
+    const mem = {}
+    globalThis.chrome = {
+      storage: {
+        local: {
+          async get(keys) {
+            if (typeof keys === 'string') return { [keys]: mem[keys] }
+            return { ...mem }
+          },
+          async set(obj) { Object.assign(mem, obj) },
+        },
+      },
+    }
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-aud-'))
+    const store = new AnalyticsStore({
+      dataFile: join(tmpDir, 'metrics.json'),
+      articlesDir: join(tmpDir, 'articles'),
+    })
+    try {
+      const baseAud = {
+        totalFollowers: 1000,
+        netGain30d: 50,
+        genders: [{ label: '男', ratio: 60 }],
+        ages: [{ label: '26-35', ratio: 50 }],
+        provinces: [{ label: '广东', ratio: 20 }],
+      }
+      await ingestLocalPayload({ platform: 'wechat', audience: baseAud })
+      store.ingest({ platform: 'wechat', audience: baseAud })
+
+      // Growth failed, attr succeeded (follower fields omitted)
+      const attrOnly = {
+        genders: [{ label: '女', ratio: 55 }],
+        ages: [{ label: '18-25', ratio: 40 }],
+        provinces: [{ label: '上海', ratio: 25 }],
+      }
+      await ingestLocalPayload({ platform: 'wechat', audience: attrOnly })
+      store.ingest({ platform: 'wechat', audience: attrOnly })
+      for (const aud of [(await readLocalDb()).audienceByPlatform.wechat, store.readDb().audienceByPlatform.wechat]) {
+        assert.equal(aud.totalFollowers, 1000)
+        assert.equal(aud.netGain30d, 50)
+        assert.deepEqual(aud.genders, attrOnly.genders)
+        assert.deepEqual(aud.ages, attrOnly.ages)
+        assert.deepEqual(aud.provinces, attrOnly.provinces)
+      }
+
+      // Attr failed, growth succeeded (demographics omitted)
+      const growthOnly = { totalFollowers: 1200, netGain30d: 80 }
+      await ingestLocalPayload({ platform: 'wechat', audience: growthOnly })
+      store.ingest({ platform: 'wechat', audience: growthOnly })
+      for (const aud of [(await readLocalDb()).audienceByPlatform.wechat, store.readDb().audienceByPlatform.wechat]) {
+        assert.equal(aud.totalFollowers, 1200)
+        assert.equal(aud.netGain30d, 80)
+        assert.deepEqual(aud.genders, attrOnly.genders)
+        assert.deepEqual(aud.ages, attrOnly.ages)
+        assert.deepEqual(aud.provinces, attrOnly.provinces)
+      }
+
+      // Explicit zero update must still apply
+      await ingestLocalPayload({ platform: 'wechat', audience: { totalFollowers: 0, netGain30d: 0 } })
+      store.ingest({ platform: 'wechat', audience: { totalFollowers: 0, netGain30d: 0 } })
+      for (const aud of [(await readLocalDb()).audienceByPlatform.wechat, store.readDb().audienceByPlatform.wechat]) {
+        assert.equal(aud.totalFollowers, 0)
+        assert.equal(aud.netGain30d, 0)
+        assert.deepEqual(aud.genders, attrOnly.genders)
+      }
+    }
+    finally {
+      globalThis.chrome = prevChrome
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('#52 surfaces partial WeChat sync warnings in both single-platform and overview sync', async () => {
+    const { source } = await import('../extension/dashboard-source.js')
+    const prevChrome = globalThis.chrome
+    let nextResponses = {}
+    globalThis.chrome = {
+      permissions: { contains: async () => true, request: async () => true },
+      runtime: {
+        sendMessage: async msg => nextResponses[msg.type] || { ok: true },
+        onMessage: { addListener: () => {} },
+      },
+    }
+    try {
+      nextResponses = {
+        SYNC_NOW: { ok: true, partial: true, message: '部分同步：10 篇长文（部分失败：群发列表分页中断）' },
+        SYNC_X: { ok: true },
+      }
+      const single = await source.sync('wechat')
+      assert.equal(single.refresh, true)
+      assert.match(single.message, /部分同步/)
+
+      const overview = await source.sync('overview', true)
+      assert.equal(overview.refresh, true)
+      assert.match(overview.message, /公众号.*部分同步/)
+      assert.match(overview.message, /X同步成功/)
+    }
+    finally {
+      globalThis.chrome = prevChrome
+    }
+  })
+
+  it('#24-#26,#34,#35 hardens mirror CORS, corrupted DB protection, cross-process locking, fuzzy binding, and MCP schema validation', async t => {
+    const { AnalyticsStore } = await import('../server/store.mjs')
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-mirror-safety-'))
+    t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+    const dataFile = join(tmpDir, 'metrics.json')
+    const articlesDir = join(tmpDir, 'articles')
+    mkdirSync(join(articlesDir, 'my-article'), { recursive: true })
+    writeFileSync(join(articlesDir, 'my-article', 'article.json'), JSON.stringify({ title: 'Same Title Post' }))
+    const store = new AnalyticsStore({ articlesDir, dataFile })
+
+    // #34: two distinct platformArticleIds with same title must NOT merge into one local slug
+    store.ingest({
+      platform: 'x',
+      items: [
+        { platformArticleId: '101', title: 'Same Title Post', views: 1 },
+        { platformArticleId: '102', title: 'Same Title Post', views: 2 },
+      ],
+    })
+    const summary34 = store.getDashboardSummary({ platform: 'x' })
+    assert.equal(summary34.articles.length, 2)
+    assert.equal(summary34.kpi.totalViews, 3)
+
+    // #26: two concurrent child processes writing notes must not lose updates
+    const writer = (slug, note) => new Promise((resolve, reject) => {
+      const code = `import { AnalyticsStore } from ${JSON.stringify(new URL('../server/store.mjs', import.meta.url).href)}; const s = new AnalyticsStore({ articlesDir: ${JSON.stringify(articlesDir)}, dataFile: ${JSON.stringify(dataFile)} }); for (let i = 0; i < 8; i++) s.saveNote({ articleSlug: '${slug}-' + i, note: '${note}-' + i })`
+      const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: 'inherit' })
+      child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))))
+    })
+    await Promise.all([writer('a', 'na'), writer('b', 'nb')])
+    const db26 = store.readDb()
+    for (let i = 0; i < 8; i++) {
+      assert.equal(db26.notesBySlug[`a-${i}`], `na-${i}`)
+      assert.equal(db26.notesBySlug[`b-${i}`], `nb-${i}`)
+    }
+
+    // #25: corrupted JSON must throw instead of silently returning emptyDb and overwriting data
+    writeFileSync(dataFile, '{corrupted json', 'utf8')
+    assert.throws(() => store.readDb(), /Corrupted database JSON/)
+    assert.throws(() => store.saveNote({ articleSlug: 'x', note: 'keep' }), /Corrupted database JSON/)
+    assert.equal(readFileSync(dataFile, 'utf8'), '{corrupted json')
+
+    // #24 & #44: reject arbitrary websites AND unauthorized browser extensions; allow explicitly configured origin + token
+    const port = 18810 + Math.floor(Math.random() * 500)
+    const allowedExtOrigin = 'chrome-extension://c7s-allowed-id'
+    const mirror = spawn(process.execPath, [join(repoRoot, 'server/index.mjs')], {
+      env: {
+        ...process.env,
+        ANALYTICS_PORT: String(port),
+        ANALYTICS_DB: join(tmpDir, 'http-metrics.json'),
+        ARTICLES_DIR: articlesDir,
+        C7S_ALLOWED_ORIGINS: allowedExtOrigin,
+        C7S_MIRROR_TOKEN: 'secret-mirror-token',
+      },
+      stdio: 'ignore',
+    })
+    t.after(() => mirror.kill())
+    await new Promise(resolve => setTimeout(resolve, 350))
+    const evilRes = await fetch(`http://127.0.0.1:${port}/api/export`, { headers: { Origin: 'https://evil.example' } })
+    assert.equal(evilRes.status, 403)
+    const otherExtRes = await fetch(`http://127.0.0.1:${port}/api/export`, { headers: { Origin: 'chrome-extension://other-extension-id' } })
+    assert.equal(otherExtRes.status, 403)
+    const otherExtWrite = await fetch(`http://127.0.0.1:${port}/api/note`, {
+      method: 'POST',
+      headers: { Origin: 'chrome-extension://other-extension-id', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ articleSlug: 'x', note: 'pwn' }),
+    })
+    assert.equal(otherExtWrite.status, 403)
+    const noTokenRes = await fetch(`http://127.0.0.1:${port}/api/export`, { headers: { Origin: allowedExtOrigin } })
+    assert.equal(noTokenRes.status, 401)
+    const okRes = await fetch(`http://127.0.0.1:${port}/api/health`, { headers: { Origin: allowedExtOrigin } })
+    assert.equal(okRes.status, 200)
+    assert.equal(okRes.headers.get('access-control-allow-origin'), allowedExtOrigin)
+    const okExport = await fetch(`http://127.0.0.1:${port}/api/export`, {
+      headers: { Origin: allowedExtOrigin, Authorization: 'Bearer secret-mirror-token' },
+    })
+    assert.equal(okExport.status, 200)
+
+    // #43: legacy auto-matched snapshot without manual binding preserves unique slug on re-sync;
+    // ambiguous shared slug does NOT merge distinct IDs
+    const upgradeDb = join(tmpDir, 'upgrade-metrics.json')
+    const upgradeStore = new AnalyticsStore({ articlesDir, dataFile: upgradeDb })
+    upgradeStore.writeDb({
+      version: 2,
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      syncLogs: [],
+      bindings: {},
+      notesBySlug: { 'my-article': 'legacy memo' },
+      audienceByPlatform: {},
+      revenueByPlatform: {},
+      snapshots: [
+        {
+          id: 'old-123',
+          capturedAt: '2026-12-19T00:00:00.000Z',
+          source: 'extension',
+          platform: 'wechat',
+          platformArticleId: '123',
+          articleSlug: 'my-article',
+          title: 'Same Title Post',
+          publishedAt: '2026-12-18',
+          url: '',
+          metrics: { views: 50 },
+        },
+        {
+          id: 'old-amb-1',
+          capturedAt: '2026-12-19T00:00:00.000Z',
+          source: 'extension',
+          platform: 'x',
+          platformArticleId: '201',
+          articleSlug: 'ambiguous-slug',
+          title: 'Dup A',
+          publishedAt: '2026-12-18',
+          url: '',
+          metrics: { views: 10 },
+        },
+        {
+          id: 'old-amb-2',
+          capturedAt: '2026-12-19T00:00:00.000Z',
+          source: 'extension',
+          platform: 'x',
+          platformArticleId: '202',
+          articleSlug: 'ambiguous-slug',
+          title: 'Dup B',
+          publishedAt: '2026-12-18',
+          url: '',
+          metrics: { views: 20 },
+        },
+      ],
+    })
+    upgradeStore.ingest({
+      platform: 'wechat',
+      items: [{ platformArticleId: '123', title: 'Same Title Post', views: 80 }],
+    })
+    const wxSummary = upgradeStore.getDashboardSummary({ platform: 'wechat' })
+    assert.equal(wxSummary.articles.length, 1)
+    assert.equal(wxSummary.articles[0].slug, 'my-article')
+    assert.equal(wxSummary.articles[0].totals.views, 80)
+    assert.equal(wxSummary.articles[0].note, 'legacy memo')
+
+    const ambRes = upgradeStore.ingest({
+      platform: 'x',
+      items: [
+        { platformArticleId: '201', title: 'Dup A', views: 15 },
+        { platformArticleId: '202', title: 'Dup B', views: 25 },
+      ],
+    })
+    assert.deepEqual(ambRes.matchedSlugs, ['ext:x:201', 'ext:x:202'])
+
+    // #55: postToMirror attaches Authorization: Bearer when token is configured and surfaces 401/403 warnings
+    const { postToMirror } = await import('../extension/mirror-client.js')
+    const fail401 = await postToMirror(`http://127.0.0.1:${port}`, { platform: 'wechat', items: [] }, '')
+    assert.equal(fail401.ok, false)
+    assert.equal(fail401.status, 401)
+    assert.match(fail401.warning, /HTTP 401/)
+    const okIngest = await postToMirror(
+      `http://127.0.0.1:${port}`,
+      { platform: 'wechat', items: [{ platformArticleId: '551', title: 'Mirror Auth Test', views: 7 }] },
+      'secret-mirror-token',
+    )
+    assert.equal(okIngest.ok, true)
+    assert.equal(okIngest.warning, '')
+    for (const file of ['background.js', 'x-adapter.js', 'channels-adapter.js']) {
+      assert.match(readFileSync(join(extensionDir, file), 'utf8'), /postToMirror\(/)
+    }
+
+    // #56: distinguish CORS rejection (reachable health probe) from offline mirror, and forward mirrorWarning
+    const prevFetch = globalThis.fetch
+    try {
+      globalThis.fetch = async (url, opts) => {
+        if (String(url).endsWith('/api/ingest')) throw new TypeError('Failed to fetch')
+        if (String(url).endsWith('/api/health') && opts?.mode === 'no-cors') return { type: 'opaque' }
+        throw new TypeError('unexpected')
+      }
+      const corsBlocked = await postToMirror(`http://127.0.0.1:${port}`, { platform: 'wechat', items: [] }, '')
+      assert.equal(corsBlocked.ok, false)
+      assert.equal(corsBlocked.corsBlocked, true)
+      assert.match(corsBlocked.warning, /CORS|C7S_ALLOWED_ORIGINS/)
+
+      globalThis.fetch = async () => { throw new TypeError('Connection refused') }
+      const offline = await postToMirror(`http://127.0.0.1:${port}`, { platform: 'wechat', items: [] }, '')
+      assert.equal(offline.ok, false)
+      assert.equal(offline.offline, true)
+      assert.equal(offline.warning, '')
+    }
+    finally {
+      globalThis.fetch = prevFetch
+    }
+
+    const { source: extSource } = await import('../extension/dashboard-source.js')
+    const prevChrome = globalThis.chrome
+    try {
+      globalThis.chrome = {
+        permissions: { async contains() { return true }, async request() { return true } },
+        runtime: {
+          async sendMessage(msg) {
+            if (msg.type === 'SYNC_NOW') return { ok: true, mirrorWarning: '本地镜像写入失败（HTTP 401）', message: '同步成功 · 本地镜像写入失败（HTTP 401）' }
+            if (msg.type === 'SYNC_X') return { ok: true, mirrorWarning: '本地镜像写入失败（HTTP 403）', message: '𝕏 同步成功 · 本地镜像写入失败（HTTP 403）' }
+            return { ok: true, mirrorWarning: '本地镜像写入失败（HTTP 401）', message: '视频号同步成功 · 本地镜像写入失败（HTTP 401）' }
+          },
+        },
+      }
+      const wxRes = await extSource.sync('wechat')
+      assert.match(wxRes.message, /HTTP 401/)
+      const xRes = await extSource.sync('x')
+      assert.match(xRes.message, /HTTP 403/)
+      const chRes = await extSource.sync('wechat_channels')
+      assert.match(chRes.message, /HTTP 401/)
+      const ovRes = await extSource.sync('overview', true)
+      assert.match(ovRes.message, /HTTP 401/)
+      assert.match(ovRes.message, /HTTP 403/)
+    }
+    finally {
+      globalThis.chrome = prevChrome
+    }
+
+    // #35: MCP save_article_note rejects missing note instead of clearing existing note
+    const mcpData = join(tmpDir, 'mcp-metrics.json')
+    const mcpStore = new AnalyticsStore({ articlesDir, dataFile: mcpData })
+    mcpStore.saveNote({ articleSlug: 'demo-slug', note: 'preserve me' })
+    const mcp = spawn(process.execPath, [join(repoRoot, 'server/mcp.mjs')], {
+      env: { ...process.env, C7S_DATA_FILE: mcpData, ARTICLES_DIR: articlesDir },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    t.after(() => mcp.kill())
+    let out = ''
+    mcp.stdout.on('data', chunk => { out += chunk.toString('utf8') })
+    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'save_article_note', arguments: { articleSlug: 'demo-slug' } } }) + '\n')
+    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'save_article_note', arguments: { articleSlug: 'demo-slug', note: '' } } }) + '\n')
+    await new Promise(resolve => setTimeout(resolve, 300))
+    const lines = out.trim().split('\n').map(l => JSON.parse(l))
+    assert.ok(lines[0].error || lines[0].result?.isError)
+    assert.equal(lines[1].error, undefined)
+    assert.equal(mcpStore.readDb().notesBySlug['demo-slug'], undefined)
+  })
+
+  it('#29,#33 validates imported backup snapshots and migrates legacy _1 notes/bindings', async () => {
+    const { importLocalDbBackup, getLocalDashboardSummary, readLocalDb } = await import('../extension/local-store.js')
+    const prevChrome = globalThis.chrome
+    const mem = {}
+    globalThis.chrome = {
+      storage: {
+        local: {
+          async get(keys) {
+            if (typeof keys === 'string') return { [keys]: mem[keys] }
+            return { ...mem }
+          },
+          async set(obj) { Object.assign(mem, obj) },
+        },
+      },
+    }
+    try {
+      await importLocalDbBackup({
+        snapshots: [{
+          platform: 'wechat',
+          platformArticleId: '42_1',
+          articleSlug: 'ext:wechat:42_1',
+          title: 'Legacy Single Post',
+          capturedAt: '2026-12-19T00:00:00.000Z',
+          metrics: { views: 100 },
+        }],
+        bindings: { 'wechat:42_1': 'custom-slug' },
+        notesBySlug: { 'ext:wechat:42_1': 'old memo' },
+      })
+      const db = await readLocalDb()
+      assert.equal(db.bindings['wechat:42'], 'custom-slug')
+      assert.equal(db.bindings['wechat:42_1'], undefined)
+      assert.equal(db.notesBySlug['ext:wechat:42'], 'old memo')
+      const summary = await getLocalDashboardSummary({ platform: 'wechat' })
+      assert.equal(summary.articles[0].note, 'old memo')
+
+      // #29: invalid snapshot (metrics: null) must reject and preserve existing DB
+      await assert.rejects(
+        () => importLocalDbBackup({
+          snapshots: [{
+            platform: 'wechat',
+            platformArticleId: '99',
+            articleSlug: 'ext:wechat:99',
+            title: 'Bad',
+            capturedAt: '2026-12-20T00:00:00.000Z',
+            metrics: null,
+          }],
+        }),
+        /metrics/,
+      )
+      const afterDb = await readLocalDb()
+      assert.equal(afterDb.snapshots.length, 1)
+      assert.equal(afterDb.snapshots[0].platformArticleId, '42')
+
+      // #49: snapshots missing both articleSlug and platformArticleId must reject and preserve existing DB
+      await assert.rejects(
+        () => importLocalDbBackup({
+          snapshots: [
+            { platform: 'wechat', title: 'No ID 1', capturedAt: '2026-12-20T00:00:00.000Z', metrics: { views: 10 } },
+            { platform: 'wechat', articleSlug: '   ', title: 'No ID 2', capturedAt: '2026-12-20T00:00:00.000Z', metrics: { views: 20 } },
+          ],
+        }),
+        /文章身份/,
+      )
+      assert.equal((await readLocalDb()).snapshots.length, 1)
+
+      // #49: missing articleSlug with valid platformArticleId recovers canonical slug
+      await importLocalDbBackup({
+        snapshots: [
+          { platform: 'wechat', platformArticleId: '77_1', title: 'Recovered', capturedAt: '2026-12-20T00:00:00.000Z', metrics: { views: 55 } },
+        ],
+      })
+      const recoveredDb = await readLocalDb()
+      assert.equal(recoveredDb.snapshots[0].articleSlug, 'ext:wechat:77')
+      assert.equal(recoveredDb.snapshots[0].platformArticleId, '77')
+
+      // #50: editing/deleting canonical slug note must clear legacy _1 key so old memo does not resurrect
+      const { saveLocalNote } = await import('../extension/local-store.js')
+      mem.c7sDb = {
+        ...recoveredDb,
+        snapshots: [{
+          platform: 'wechat',
+          platformArticleId: '42',
+          articleSlug: 'ext:wechat:42',
+          title: 'Canonical Post',
+          capturedAt: '2026-12-20T00:00:00.000Z',
+          metrics: { views: 120 },
+        }],
+        notesBySlug: { 'ext:wechat:42_1': 'legacy memo' },
+      }
+      assert.equal((await getLocalDashboardSummary({ platform: 'wechat' })).articles[0].note, 'legacy memo')
+
+      await saveLocalNote({ articleSlug: 'ext:wechat:42', note: 'new memo' })
+      let noteDb = await readLocalDb()
+      assert.equal(noteDb.notesBySlug['ext:wechat:42'], 'new memo')
+      assert.equal(noteDb.notesBySlug['ext:wechat:42_1'], undefined)
+
+      mem.c7sDb.notesBySlug['ext:wechat:42_1'] = 'resurrect test'
+      await saveLocalNote({ articleSlug: 'ext:wechat:42', note: '' })
+      noteDb = await readLocalDb()
+      assert.equal(noteDb.notesBySlug['ext:wechat:42'], undefined)
+      assert.equal(noteDb.notesBySlug['ext:wechat:42_1'], undefined)
+      assert.equal((await getLocalDashboardSummary({ platform: 'wechat' })).articles[0].note, '')
+    }
+    finally {
+      globalThis.chrome = prevChrome
+    }
+  })
+
+  it('#36-#37 ignores stale dashboard fetches on rapid switch and escapes sync log HTML', async () => {
+    const dashSrc = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
+    assert.match(dashSrc, /if \(reqId !== dashboardFetchSeq \|\| state\.platform !== reqPlatform\) return/)
+    assert.match(dashSrc, /badge-\$\{escapeHtml\(String\(log\.platform \|\| ''\)\)\}/)
+    assert.match(dashSrc, /escapeHtml\(sourceLabel\[log\.source\] \|\| String\(log\.source \|\| ''\)\)/)
+    assert.match(dashSrc, /escapeHtml\(fmtTime\(log\.capturedAt\)\)/)
+
+    // Verify out-of-order fetch responses cannot overwrite the active platform
+    const fnMatch = dashSrc.match(/let dashboardFetchSeq = 0\n\nasync function fetchDashboard[\s\S]*?\n\}/)
+    assert.ok(fnMatch)
+    let resolveWx
+    let resolveX
+    const rendered = []
+    const state = { platform: 'wechat', lastSignature: '', overviewData: null }
+    const source = {
+      getDashboard({ platform }) {
+        return new Promise((resolve) => {
+          if (platform === 'wechat') resolveWx = resolve
+          else resolveX = resolve
+        })
+      },
+    }
+    const fetchDashboard = new Function('state', 'source', 'renderAll', `${fnMatch[0]}\nreturn fetchDashboard`)(
+      state, source, data => rendered.push(data.tag),
+    )
+    const pWx = fetchDashboard({ force: true })
+    state.platform = 'x'
+    const pX = fetchDashboard({ force: true })
+    resolveX({ tag: 'x-data', updatedAt: '2' })
+    await pX
+    resolveWx({ tag: 'wx-stale', updatedAt: '1' })
+    await pWx
+    assert.deepEqual(rendered, ['x-data'])
   })
 })

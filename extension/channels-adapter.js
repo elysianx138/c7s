@@ -1,4 +1,5 @@
 import { ingestLocalPayload } from './local-store.js'
+import { postToMirror } from './mirror-client.js'
 
 const CHANNELS_ORIGIN = 'https://channels.weixin.qq.com'
 
@@ -180,18 +181,8 @@ export async function syncChannels(source = 'extension', { hubUrl = '', pageSize
 
   const localResult = await ingestLocalPayload(payload)
 
-  let mirrorWarning = ''
-  if (hubUrl) {
-    try {
-      const mRes = await fetch(`${hubUrl.replace(/\/$/, '')}/api/ingest`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      })
-      if (!mRes.ok) mirrorWarning = `本地镜像写入失败（HTTP ${mRes.status}）`
-    }
-    catch {}
-  }
+  const mirrorRes = await postToMirror(hubUrl, payload)
+  const mirrorWarning = mirrorRes.warning || ''
 
   const notes = []
   if (audience) {

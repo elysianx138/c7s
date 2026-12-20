@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
 export const PLATFORMS = ['wechat', 'wechat_note', 'wechat_channels', 'x']
@@ -74,38 +74,99 @@ function emptyDb() {
   }
 }
 
+const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4))
+
+function sleepSync(ms) {
+  Atomics.wait(SLEEP_BUF, 0, 0, ms)
+}
+
 export class AnalyticsStore {
   constructor({ articlesDir, dataFile }) {
     this.articlesDir = resolve(articlesDir)
     this.dataFile = resolve(dataFile)
+    this.lockFile = `${this.dataFile}.lock`
     mkdirSync(resolve(this.dataFile, '..'), { recursive: true })
+  }
+
+  withLock(fn) {
+    const deadline = Date.now() + 10_000
+    let fd = null
+    while (fd === null) {
+      try {
+        fd = openSync(this.lockFile, 'wx')
+        writeFileSync(fd, `${process.pid}:${Date.now()}`, 'utf8')
+      }
+      catch (err) {
+        if (err?.code !== 'EEXIST' && err?.code !== 'EPERM' && err?.code !== 'EACCES') throw err
+        // Reclaim stale locks left behind by crashed processes (> 15s)
+        try {
+          const st = statSync(this.lockFile)
+          if (Date.now() - st.mtimeMs > 15_000) {
+            unlinkSync(this.lockFile)
+            continue
+          }
+        }
+        catch {}
+        if (Date.now() > deadline) {
+          throw new Error(`Timed out acquiring store lock: ${this.lockFile}`)
+        }
+        sleepSync(15)
+      }
+    }
+    try {
+      return fn()
+    }
+    finally {
+      try { closeSync(fd) } catch {}
+      try { unlinkSync(this.lockFile) } catch {}
+    }
   }
 
   readDb() {
     if (!existsSync(this.dataFile)) return emptyDb()
+    let raw
     try {
-      const parsed = JSON.parse(readFileSync(this.dataFile, 'utf8'))
-      return {
-        ...emptyDb(),
-        ...parsed,
-        syncLogs: Array.isArray(parsed.syncLogs) ? parsed.syncLogs : [],
-        bindings: parsed.bindings && typeof parsed.bindings === 'object' ? parsed.bindings : {},
-        notesBySlug: parsed.notesBySlug && typeof parsed.notesBySlug === 'object' ? parsed.notesBySlug : {},
-        audienceByPlatform: parsed.audienceByPlatform && typeof parsed.audienceByPlatform === 'object' ? parsed.audienceByPlatform : {},
-        revenueByPlatform: parsed.revenueByPlatform && typeof parsed.revenueByPlatform === 'object' ? parsed.revenueByPlatform : {},
-        snapshots: Array.isArray(parsed.snapshots) ? parsed.snapshots : [],
-      }
+      raw = readFileSync(this.dataFile, 'utf8')
     }
-    catch {
-      return emptyDb()
+    catch (err) {
+      throw new Error(`Failed to read database file ${this.dataFile}: ${err.message}`)
+    }
+    let parsed
+    try {
+      parsed = JSON.parse(raw)
+    }
+    catch (err) {
+      throw new Error(`Corrupted database JSON in ${this.dataFile}: ${err.message}`)
+    }
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error(`Invalid database root structure in ${this.dataFile}`)
+    }
+    return {
+      ...emptyDb(),
+      ...parsed,
+      syncLogs: Array.isArray(parsed.syncLogs) ? parsed.syncLogs : [],
+      bindings: parsed.bindings && typeof parsed.bindings === 'object' && !Array.isArray(parsed.bindings) ? parsed.bindings : {},
+      notesBySlug: parsed.notesBySlug && typeof parsed.notesBySlug === 'object' && !Array.isArray(parsed.notesBySlug) ? parsed.notesBySlug : {},
+      audienceByPlatform: parsed.audienceByPlatform && typeof parsed.audienceByPlatform === 'object' && !Array.isArray(parsed.audienceByPlatform) ? parsed.audienceByPlatform : {},
+      revenueByPlatform: parsed.revenueByPlatform && typeof parsed.revenueByPlatform === 'object' && !Array.isArray(parsed.revenueByPlatform) ? parsed.revenueByPlatform : {},
+      snapshots: Array.isArray(parsed.snapshots) ? parsed.snapshots : [],
     }
   }
 
   writeDb(db) {
+    if (!db || typeof db !== 'object' || Array.isArray(db)) {
+      throw new Error('Invalid database object passed to writeDb')
+    }
     db.updatedAt = new Date().toISOString()
-    const tempPath = `${this.dataFile}.tmp`
+    const tempPath = `${this.dataFile}.${process.pid}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`
     writeFileSync(tempPath, JSON.stringify(db, null, 2), 'utf8')
-    renameSync(tempPath, this.dataFile)
+    try {
+      renameSync(tempPath, this.dataFile)
+    }
+    catch (err) {
+      try { unlinkSync(tempPath) } catch {}
+      throw err
+    }
   }
 
   scanLocalArticles() {
@@ -150,22 +211,31 @@ export class AnalyticsStore {
     return articles.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
 
-  matchArticleSlug(item, localArticles, bindings) {
+  matchArticleSlug(item, localArticles, bindings, existingSnapshots = []) {
     const bindingKey = `${item.platform}:${item.platformArticleId}`
     if (bindings[bindingKey]) return bindings[bindingKey]
     if (item.articleSlug && localArticles.some(a => a.slug === item.articleSlug)) {
       return item.articleSlug
     }
-    let bestSlug = null
-    let bestScore = 0
-    for (const article of localArticles) {
-      const score = diceSimilarity(item.title, article.title)
-      if (score > bestScore) {
-        bestScore = score
-        bestSlug = article.slug
+    // Preserve legacy unique slug association for already-ingested IDs without merging distinct IDs
+    const matchingSlugs = new Set()
+    for (const snap of existingSnapshots) {
+      if (snap.platform !== item.platform) continue
+      const normId = normalizePlatformArticleId(snap.platform, snap.platformArticleId)
+      if (normId === item.platformArticleId && snap.articleSlug) {
+        matchingSlugs.add(snap.articleSlug)
       }
     }
-    if (bestScore >= 0.55) return bestSlug
+    if (matchingSlugs.size === 1) {
+      const [histSlug] = matchingSlugs
+      const sharedWithOtherId = existingSnapshots.some((snap) => {
+        if (snap.platform !== item.platform || snap.articleSlug !== histSlug) return false
+        return normalizePlatformArticleId(snap.platform, snap.platformArticleId) !== item.platformArticleId
+      })
+      if (!sharedWithOtherId) {
+        return histSlug
+      }
+    }
     return `ext:${item.platform}:${item.platformArticleId}`
   }
 
@@ -186,6 +256,7 @@ export class AnalyticsStore {
 
     const capturedAt = payload.capturedAt || new Date().toISOString()
     const source = String(payload.source || 'extension')
+    return this.withLock(() => {
     const db = this.readDb()
     const localArticles = this.scanLocalArticles()
 
@@ -194,13 +265,21 @@ export class AnalyticsStore {
       const aud = {
         capturedAt,
         source,
-        totalFollowers: toNumber(payload.audience.totalFollowers),
+        totalFollowers: payload.audience.totalFollowers !== undefined
+          ? toNumber(payload.audience.totalFollowers)
+          : toNumber(prevAud?.totalFollowers),
         netGain30d: payload.audience.netGain30d !== undefined
           ? Number(payload.audience.netGain30d || 0)
           : Number(prevAud?.netGain30d || 0),
-        genders: Array.isArray(payload.audience.genders) ? payload.audience.genders : [],
-        ages: Array.isArray(payload.audience.ages) ? payload.audience.ages : [],
-        provinces: Array.isArray(payload.audience.provinces) ? payload.audience.provinces : [],
+        genders: Array.isArray(payload.audience.genders)
+          ? payload.audience.genders
+          : (Array.isArray(prevAud?.genders) ? prevAud.genders : []),
+        ages: Array.isArray(payload.audience.ages)
+          ? payload.audience.ages
+          : (Array.isArray(prevAud?.ages) ? prevAud.ages : []),
+        provinces: Array.isArray(payload.audience.provinces)
+          ? payload.audience.provinces
+          : (Array.isArray(prevAud?.provinces) ? prevAud.provinces : []),
       }
       if (payload.audience.handle) aud.handle = String(payload.audience.handle)
       if (payload.audience.following !== undefined) aud.following = toNumber(payload.audience.following)
@@ -316,6 +395,7 @@ export class AnalyticsStore {
         { platform, platformArticleId, title: raw.title, articleSlug: raw.articleSlug },
         localArticles,
         db.bindings,
+        db.snapshots,
       )
       const prevM = preserveDeep ? prevById.get(platformArticleId)?.metrics : null
       const pickMetric = (key) => {
@@ -378,34 +458,40 @@ export class AnalyticsStore {
 
     this.writeDb(db)
     return { ok: true, platform, source, accepted, capturedAt, matchedSlugs }
+    })
   }
 
   bindArticle({ platform, platformArticleId, articleSlug }) {
-    const db = this.readDb()
-    const key = `${platform}:${platformArticleId}`
-    db.bindings[key] = articleSlug
-    for (const snap of db.snapshots) {
-      if (snap.platform === platform && snap.platformArticleId === platformArticleId) {
-        snap.articleSlug = articleSlug
+    return this.withLock(() => {
+      const db = this.readDb()
+      const key = `${platform}:${platformArticleId}`
+      db.bindings[key] = articleSlug
+      for (const snap of db.snapshots) {
+        if (snap.platform === platform && snap.platformArticleId === platformArticleId) {
+          snap.articleSlug = articleSlug
+        }
       }
-    }
-    this.writeDb(db)
-    return { ok: true, key, articleSlug }
+      this.writeDb(db)
+      return { ok: true, key, articleSlug }
+    })
   }
 
   saveNote({ articleSlug, note }) {
-    const db = this.readDb()
     const slug = String(articleSlug || '').trim()
     if (!slug) throw new Error('Missing articleSlug')
-    const cleaned = String(note || '').trim().slice(0, 500)
-    if (cleaned) {
-      db.notesBySlug[slug] = cleaned
-    }
-    else {
-      delete db.notesBySlug[slug]
-    }
-    this.writeDb(db)
-    return { ok: true, articleSlug: slug, note: cleaned }
+    if (typeof note !== 'string') throw new Error('Invalid note: expected string (use "" to clear)')
+    return this.withLock(() => {
+      const db = this.readDb()
+      const cleaned = note.trim().slice(0, 500)
+      if (cleaned) {
+        db.notesBySlug[slug] = cleaned
+      }
+      else {
+        delete db.notesBySlug[slug]
+      }
+      this.writeDb(db)
+      return { ok: true, articleSlug: slug, note: cleaned }
+    })
   }
 
   seedDemoData() {
@@ -451,17 +537,19 @@ export class AnalyticsStore {
   }
 
   clearDemoData() {
-    const db = this.readDb()
-    db.snapshots = db.snapshots.filter(s => s.source !== 'demo')
-    db.syncLogs = db.syncLogs.filter(l => l.source !== 'demo')
-    for (const p of Object.keys(db.audienceByPlatform)) {
-      if (db.audienceByPlatform[p]?.source === 'demo') delete db.audienceByPlatform[p]
-    }
-    for (const p of Object.keys(db.revenueByPlatform)) {
-      if (db.revenueByPlatform[p]?.source === 'demo') delete db.revenueByPlatform[p]
-    }
-    this.writeDb(db)
-    return { ok: true }
+    return this.withLock(() => {
+      const db = this.readDb()
+      db.snapshots = db.snapshots.filter(s => s.source !== 'demo')
+      db.syncLogs = db.syncLogs.filter(l => l.source !== 'demo')
+      for (const p of Object.keys(db.audienceByPlatform)) {
+        if (db.audienceByPlatform[p]?.source === 'demo') delete db.audienceByPlatform[p]
+      }
+      for (const p of Object.keys(db.revenueByPlatform)) {
+        if (db.revenueByPlatform[p]?.source === 'demo') delete db.revenueByPlatform[p]
+      }
+      this.writeDb(db)
+      return { ok: true }
+    })
   }
 
   getDashboardSummary({ platform = 'all' } = {}) {
