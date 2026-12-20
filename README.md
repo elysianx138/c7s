@@ -74,7 +74,7 @@ Please install and set up c7s (https://github.com/elysianx138/c7s) for me by fol
 The Chrome / Edge extension works out of the box—**no Node.js installation or `npm install` required**.
 
 1. **Get the extension**
-   - **Download release (recommended)**: Grab `c7s-extension-v1.1.1.zip` from [GitHub Releases](https://github.com/elysianx138/c7s/releases) and unzip it;
+   - **Download release (recommended)**: Grab `c7s-extension-v1.2.0.zip` from [GitHub Releases](https://github.com/elysianx138/c7s/releases) and unzip it;
    - **Or clone this repo**:
      ```bash
      git clone https://github.com/elysianx138/c7s.git

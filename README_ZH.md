@@ -74,7 +74,7 @@
 浏览器扩展开箱即用，**无需安装 Node.js 或执行 `npm install`**。
 
 1. **获取扩展（二选一）**
-   - **直接下载安装包（推荐）**：前往 [GitHub Releases](https://github.com/elysianx138/c7s/releases) 下载最新 `c7s-extension-v1.1.1.zip` 并解压到本地目录；
+   - **直接下载安装包（推荐）**：前往 [GitHub Releases](https://github.com/elysianx138/c7s/releases) 下载最新 `c7s-extension-v1.2.0.zip` 并解压到本地目录；
    - **或克隆仓库**：
      ```bash
      git clone https://github.com/elysianx138/c7s.git
