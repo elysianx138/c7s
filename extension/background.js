@@ -369,13 +369,17 @@ async function fetchAllMassPages(token, maxPages = 20) {
   const seenMsgIds = new Set()
   let totalCount = 0
   let begin = 0
+  let partial = false
   const pageSizes = []
 
   for (let page = 0; page < maxPages; page++) {
     const url = `https://mp.weixin.qq.com/cgi-bin/newmasssendpage?count=10&begin=${begin}&t=media/appmsg_list&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
     const res = await fetch(url, { credentials: 'include' }).catch(() => null)
-    const json = res ? await res.json().catch(() => null) : null
-    if (!json || json?.base_resp?.ret === 200003) break
+    const json = res?.ok ? await res.json().catch(() => null) : null
+    if (!json || json?.base_resp?.ret === 200003) {
+      partial = true
+      break
+    }
     totalCount = Number(json.total_count || totalCount)
     const list = Array.isArray(json.sent_list) ? json.sent_list : []
     pageSizes.push(list.length)
@@ -395,13 +399,14 @@ async function fetchAllMassPages(token, maxPages = 20) {
     if (totalCount > 0 && allSent.length >= totalCount) break
     await sleep(150)
   }
-  return { sentList: allSent, totalCount, pageSizes }
+  return { sentList: allSent, totalCount, pageSizes, partial }
 }
 
 async function fetchAllPublishPages(token, maxPages = 15) {
   const allItems = []
   const seenKeys = new Set()
   let expired = false
+  let partial = false
   let begin = 0
   let totalCount = 0
   const pageSizes = []
@@ -409,9 +414,14 @@ async function fetchAllPublishPages(token, maxPages = 15) {
   for (let page = 0; page < maxPages; page++) {
     const url = `https://mp.weixin.qq.com/cgi-bin/appmsgpublish?sub=list&begin=${begin}&count=20&query=&type=101_1_102_103&show_type=&free_publish_type=1_102_103&sub_action=list_ex&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
     const res = await fetch(url, { credentials: 'include' }).catch(() => null)
-    const json = res ? await res.json().catch(() => null) : null
+    const json = res?.ok ? await res.json().catch(() => null) : null
+    if (!json) {
+      partial = true
+      break
+    }
     if (json?.base_resp?.ret === 200003) {
       expired = true
+      partial = true
       break
     }
     const parsed = parsePublishListJson(json)
@@ -433,7 +443,7 @@ async function fetchAllPublishPages(token, maxPages = 15) {
     if (totalCount > 0 && begin >= totalCount) break
     await sleep(150)
   }
-  return { expired, items: allItems, totalCount, pageSizes }
+  return { expired, partial, items: allItems, totalCount, pageSizes }
 }
 
 async function fetchWechatRevenue(token, beginDate, endDate) {
@@ -443,20 +453,26 @@ async function fetchWechatRevenue(token, beginDate, endDate) {
     `https://mp.weixin.qq.com/promotion/publisher/publisher_stat?action=stat_detail&start_date=${beginDate}&end_date=${endDate}&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`,
   ]
   const samples = {}
+  let hadValidResponse = false
   for (const url of candidates) {
     const action = new URL(url).searchParams.get('action')
     const res = await fetch(url, { credentials: 'include' }).catch(() => null)
-    const json = res ? await res.json().catch(() => null) : null
+    const json = res?.ok ? await res.json().catch(() => null) : null
     samples[action] = json ? summarizeShape(json, 0, 3) : null
     if (json && (!json.base_resp || json.base_resp.ret === 0)) {
+      hadValidResponse = true
       const parsed = parseRevenue(json)
       if (parsed.enabled || parsed.daily.length > 0) {
-        return { revenue: parsed, samples }
+        return { revenue: parsed, failed: false, samples }
       }
     }
   }
+  if (!hadValidResponse) {
+    return { revenue: null, failed: true, samples }
+  }
   return {
     revenue: { enabled: false, total30d: 0, currency: 'CNY', note: '暂未匹配到流量主收入接口（已记录结构待校准）', daily: [] },
+    failed: false,
     samples,
   }
 }
@@ -516,8 +532,8 @@ async function fetchWechatFromApi(token) {
   const normTitle = t => String(t || '').replace(/\s+/g, '').trim()
 
   function findExisting({ platformArticleId, appmsgid, title }) {
-    if (platformArticleId && byId.has(platformArticleId)) return byId.get(platformArticleId)
-    if (appmsgid && byAppmsgId.has(appmsgid)) return byAppmsgId.get(appmsgid)
+    if (platformArticleId) return byId.get(platformArticleId) || null
+    if (appmsgid) return byAppmsgId.get(appmsgid) || null
     const nt = normTitle(title)
     if (nt && byTitle.has(nt)) return byTitle.get(nt)
     return null
@@ -623,18 +639,35 @@ async function fetchWechatFromApi(token) {
     }
   }
 
-  const parsedAttr = parseUserAttr(attrJson)
-  const parsedGrowth = parseFollowerOverview(growthJson)
-  const audience = {
-    totalFollowers: parsedGrowth.totalFollowers,
-    netGain30d: parsedGrowth.netGain30d,
-    genders: parsedAttr.genders,
-    ages: parsedAttr.ages,
-    provinces: parsedAttr.provinces,
+  const attrOk = Boolean(attrJson && (!attrJson.base_resp || attrJson.base_resp.ret === 0))
+  const growthOk = Boolean(growthJson && (!growthJson.base_resp || growthJson.base_resp.ret === 0))
+  const partialWarnings = []
+  if (pubResult.partial) partialWarnings.push('发布列表分页中断')
+  if (massResult.partial) partialWarnings.push('群发列表分页中断')
+  if (!growthOk) partialWarnings.push('粉丝增长接口失败')
+  if (!attrOk) partialWarnings.push('读者画像接口失败')
+  if (revResult.failed) partialWarnings.push('流量主收益接口失败')
+
+  let audience = null
+  if (attrOk || growthOk) {
+    const parsedAttr = attrOk ? parseUserAttr(attrJson) : null
+    const parsedGrowth = growthOk ? parseFollowerOverview(growthJson) : null
+    audience = {}
+    if (parsedGrowth) {
+      audience.totalFollowers = parsedGrowth.totalFollowers
+      audience.netGain30d = parsedGrowth.netGain30d
+    }
+    if (parsedAttr) {
+      audience.genders = parsedAttr.genders
+      audience.ages = parsedAttr.ages
+      audience.provinces = parsedAttr.provinces
+    }
   }
 
   return {
     expired: false,
+    partial: partialWarnings.length > 0,
+    partialWarnings,
     items: articles,
     audience,
     revenue: revResult.revenue,
@@ -692,6 +725,8 @@ async function syncWechat(source = 'extension') {
   let debugSchema = null
   let audience = null
   let revenue = null
+  let partialWarnings = []
+  let isPartial = false
 
   try {
     const apiResult = await fetchWechatFromApi(token)
@@ -700,6 +735,8 @@ async function syncWechat(source = 'extension') {
     audience = apiResult.audience || null
     revenue = apiResult.revenue || null
     debugSchema = apiResult.debugSchema || null
+    partialWarnings = Array.isArray(apiResult.partialWarnings) ? apiResult.partialWarnings : []
+    isPartial = Boolean(apiResult.partial || partialWarnings.length > 0)
   }
   catch {
     items = []
@@ -763,8 +800,8 @@ async function syncWechat(source = 'extension') {
     source,
     capturedAt,
     items: articleItems,
-    audience,
-    revenue,
+    ...(audience ? { audience } : {}),
+    ...(revenue ? { revenue } : {}),
   }
 
   // 1. Primary: persist directly into browser local storage (zero Node.js, always available)
@@ -795,13 +832,15 @@ async function syncWechat(source = 'extension') {
   const hasPersona = (audience?.genders?.length || audience?.ages?.length || audience?.provinces?.length) > 0
   const revStr = revenue?.enabled ? ` · 收益 ¥${Number(revenue.total30d || 0).toFixed(2)}` : ''
   const noteStr = noteAccepted > 0 ? ` + ${noteAccepted} 篇贴图` : ''
+  const partialStr = isPartial ? `（部分失败：${partialWarnings.join('、') || '分页中断'}）` : ''
   const status = {
     ok: true,
+    partial: isPartial,
     at: capturedAt,
     source,
     accepted: localResult.accepted + noteAccepted,
     noteAccepted,
-    message: `同步成功：${localResult.accepted} 篇长文（${withViews} 篇有阅读）${noteStr}${hasPersona ? ' + 画像' : ''}${revStr}`,
+    message: `${isPartial ? '部分同步' : '同步成功'}：${localResult.accepted} 篇长文（${withViews} 篇有阅读）${noteStr}${hasPersona ? ' + 画像' : ''}${revStr}${partialStr}`,
   }
   await chrome.storage.local.set({ lastSync: status, pendingPayloads: [] })
   await setBadge('OK', '#07c160')

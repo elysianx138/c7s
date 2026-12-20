@@ -2031,4 +2031,26 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.equal(formatZh(sample), sample)
     assert.equal(formatEn(sample), 'Synced: 44 articles (44 with views) + 3 notes + audience · rev ¥10.87')
   })
+
+  it('#27,#28,#30 guards WeChat multi-article merge, failed revenue/audience zeroing, and pagination failures', () => {
+    const bgSrc = readFileSync(join(extensionDir, 'background.js'), 'utf8')
+    // #27: findExisting matches strictly by platformArticleId without falling back to appmsgid or title
+    const fnMatch = bgSrc.match(/function findExisting\(\{ platformArticleId, appmsgid, title \}\) \{[\s\S]*?\n  \}/)
+    assert.ok(fnMatch)
+    const byId = new Map([['42', { platformArticleId: '42', title: 'Same', views: 100 }]])
+    const byAppmsgId = new Map([['42', byId.get('42')]])
+    const byTitle = new Map([['Same', byId.get('42')]])
+    const findExisting = new Function('byId', 'byAppmsgId', 'byTitle', 'normTitle', `${fnMatch[0]}\nreturn findExisting`)(
+      byId, byAppmsgId, byTitle, t => String(t || '').replace(/\s+/g, '').trim(),
+    )
+    assert.equal(findExisting({ platformArticleId: '42_2', appmsgid: '42', title: 'Same' }), null)
+    assert.equal(findExisting({ platformArticleId: '42', appmsgid: '42', title: 'Same' }).views, 100)
+
+    // #28 & #30: partial flags and non-zeroing guards
+    assert.match(bgSrc, /if \(!hadValidResponse\) \{\s*return \{ revenue: null, failed: true, samples \}/)
+    assert.match(bgSrc, /partialWarnings\.push\('发布列表分页中断'\)/)
+    assert.match(bgSrc, /partialWarnings\.push\('群发列表分页中断'\)/)
+    assert.match(bgSrc, /\.\.\.\(audience \? \{ audience \} : \{\}\)/)
+    assert.match(bgSrc, /\.\.\.\(revenue \? \{ revenue \} : \{\}\)/)
+  })
 })
