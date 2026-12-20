@@ -11,11 +11,12 @@ export async function getMirrorToken() {
 
 export async function postToMirror(hubUrl, payload, tokenOverride) {
   if (!hubUrl) return { ok: false, offline: true, warning: '' }
+  const baseUrl = hubUrl.replace(/\/$/, '')
   const token = tokenOverride !== undefined ? String(tokenOverride || '').trim() : await getMirrorToken()
   const headers = { 'Content-Type': 'application/json' }
   if (token) headers.Authorization = `Bearer ${token}`
   try {
-    const res = await fetch(`${hubUrl.replace(/\/$/, '')}/api/ingest`, {
+    const res = await fetch(`${baseUrl}/api/ingest`, {
       method: 'POST',
       headers,
       body: JSON.stringify(payload),
@@ -31,7 +32,17 @@ export async function postToMirror(hubUrl, payload, tokenOverride) {
     }
   }
   catch {
-    // Mirror server is optional; offline connection errors should not interrupt extension-only users.
-    return { ok: false, offline: true, warning: '' }
+    // Distinguish CORS rejection (mirror reachable via no-cors probe) from genuinely offline mirror.
+    try {
+      await fetch(`${baseUrl}/api/health`, { method: 'GET', mode: 'no-cors' })
+      return {
+        ok: false,
+        corsBlocked: true,
+        warning: '本地镜像已运行但拒绝了扩展来源（CORS）：请将该扩展来源加入 C7S_ALLOWED_ORIGINS',
+      }
+    }
+    catch {
+      return { ok: false, offline: true, warning: '' }
+    }
   }
 }

@@ -2196,6 +2196,56 @@ describe('Issue regressions (#5, #6, #7)', () => {
       assert.match(readFileSync(join(extensionDir, file), 'utf8'), /postToMirror\(/)
     }
 
+    // #56: distinguish CORS rejection (reachable health probe) from offline mirror, and forward mirrorWarning
+    const prevFetch = globalThis.fetch
+    try {
+      globalThis.fetch = async (url, opts) => {
+        if (String(url).endsWith('/api/ingest')) throw new TypeError('Failed to fetch')
+        if (String(url).endsWith('/api/health') && opts?.mode === 'no-cors') return { type: 'opaque' }
+        throw new TypeError('unexpected')
+      }
+      const corsBlocked = await postToMirror(`http://127.0.0.1:${port}`, { platform: 'wechat', items: [] }, '')
+      assert.equal(corsBlocked.ok, false)
+      assert.equal(corsBlocked.corsBlocked, true)
+      assert.match(corsBlocked.warning, /CORS|C7S_ALLOWED_ORIGINS/)
+
+      globalThis.fetch = async () => { throw new TypeError('Connection refused') }
+      const offline = await postToMirror(`http://127.0.0.1:${port}`, { platform: 'wechat', items: [] }, '')
+      assert.equal(offline.ok, false)
+      assert.equal(offline.offline, true)
+      assert.equal(offline.warning, '')
+    }
+    finally {
+      globalThis.fetch = prevFetch
+    }
+
+    const { source: extSource } = await import('../extension/dashboard-source.js')
+    const prevChrome = globalThis.chrome
+    try {
+      globalThis.chrome = {
+        permissions: { async contains() { return true }, async request() { return true } },
+        runtime: {
+          async sendMessage(msg) {
+            if (msg.type === 'SYNC_NOW') return { ok: true, mirrorWarning: '本地镜像写入失败（HTTP 401）', message: '同步成功 · 本地镜像写入失败（HTTP 401）' }
+            if (msg.type === 'SYNC_X') return { ok: true, mirrorWarning: '本地镜像写入失败（HTTP 403）', message: '𝕏 同步成功 · 本地镜像写入失败（HTTP 403）' }
+            return { ok: true, mirrorWarning: '本地镜像写入失败（HTTP 401）', message: '视频号同步成功 · 本地镜像写入失败（HTTP 401）' }
+          },
+        },
+      }
+      const wxRes = await extSource.sync('wechat')
+      assert.match(wxRes.message, /HTTP 401/)
+      const xRes = await extSource.sync('x')
+      assert.match(xRes.message, /HTTP 403/)
+      const chRes = await extSource.sync('wechat_channels')
+      assert.match(chRes.message, /HTTP 401/)
+      const ovRes = await extSource.sync('overview', true)
+      assert.match(ovRes.message, /HTTP 401/)
+      assert.match(ovRes.message, /HTTP 403/)
+    }
+    finally {
+      globalThis.chrome = prevChrome
+    }
+
     // #35: MCP save_article_note rejects missing note instead of clearing existing note
     const mcpData = join(tmpDir, 'mcp-metrics.json')
     const mcpStore = new AnalyticsStore({ articlesDir, dataFile: mcpData })
