@@ -71,19 +71,34 @@ async function webKeys() {
   return keys.filter(key => values[key] === true).reverse()
 }
 
+function defaultWebOrigin() {
+  const matches = manifest.externally_connectable?.matches || []
+  const httpsMatch = matches.find(p => p.startsWith('https://'))
+  if (httpsMatch) return new URL(httpsMatch).origin
+  const first = matches[0] ? new URL(matches[0]) : null
+  if (!first) return null
+  if (first.hostname === '127.0.0.1') first.port = '8817'
+  return first.origin
+}
+
+function dashboardUrlForOrigin(origin) {
+  return origin ? origin + (origin.startsWith('https:') ? '/c7s/' : '/') : chrome.runtime.getURL('dashboard.html')
+}
+
 btnOpenDashboard.addEventListener('click', async () => {
   const [key] = await webKeys()
-  const origin = key?.slice('c7sView:'.length)
-  const dashUrl = origin
-    ? origin + (origin.startsWith('https:') ? '/c7s/' : '/')
-    : chrome.runtime.getURL('dashboard.html')
+  const authorizedOrigin = key?.slice('c7sView:'.length)
+  const targetOrigin = authorizedOrigin || defaultWebOrigin()
+  const dashUrl = dashboardUrlForOrigin(targetOrigin)
   const tabs = await chrome.tabs.query({ url: dashUrl })
   if (tabs.length > 0 && tabs[0].id) {
     await chrome.tabs.update(tabs[0].id, { active: true })
     if (tabs[0].windowId) await chrome.windows.update(tabs[0].windowId, { focused: true })
   }
   else {
-    await chrome.tabs.create({ url: origin ? dashUrl + '#c7s-ready-' + chrome.runtime.id : dashUrl })
+    await chrome.tabs.create({
+      url: authorizedOrigin ? dashUrl + '#c7s-ready-' + chrome.runtime.id : dashUrl,
+    })
   }
 })
 
@@ -91,16 +106,18 @@ offline.addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime
 
 webKeys().then(keys => {
   const hasWeb = keys.length > 0
-  connectedActions.hidden = !hasWeb
-  offline.hidden = forget.hidden = !hasWeb
-  btnOpenDashboard.textContent = hasWeb ? '打开网页看板' : '打开数据看板'
+  forget.hidden = !hasWeb
+  connectedActions.hidden = false
+  offline.hidden = false
+  btnOpenDashboard.textContent = '打开网页看板'
 })
 
 forget.addEventListener('click', async () => {
   await chrome.storage.local.remove(await webKeys())
-  connectedActions.hidden = true
-  offline.hidden = forget.hidden = true
-  btnOpenDashboard.textContent = '打开数据看板'
+  forget.hidden = true
+  connectedActions.hidden = false
+  offline.hidden = false
+  btnOpenDashboard.textContent = '打开网页看板'
 })
 
 btnSync.addEventListener('click', async () => {
