@@ -2032,6 +2032,132 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.equal(formatEn(sample), 'Synced: 44 articles (44 with views) + 3 notes + audience · rev ¥10.87')
   })
 
+  it('#27,#28,#30 guards WeChat multi-article merge, failed revenue/audience zeroing, and pagination failures', () => {
+    const bgSrc = readFileSync(join(extensionDir, 'background.js'), 'utf8')
+    // #27: findExisting matches strictly by platformArticleId without falling back to appmsgid or title
+    const fnMatch = bgSrc.match(/function findExisting\(\{ platformArticleId, appmsgid, title \}\) \{[\s\S]*?\n  \}/)
+    assert.ok(fnMatch)
+    const byId = new Map([['42', { platformArticleId: '42', title: 'Same', views: 100 }]])
+    const byAppmsgId = new Map([['42', byId.get('42')]])
+    const byTitle = new Map([['Same', byId.get('42')]])
+    const findExisting = new Function('byId', 'byAppmsgId', 'byTitle', 'normTitle', `${fnMatch[0]}\nreturn findExisting`)(
+      byId, byAppmsgId, byTitle, t => String(t || '').replace(/\s+/g, '').trim(),
+    )
+    assert.equal(findExisting({ platformArticleId: '42_2', appmsgid: '42', title: 'Same' }), null)
+    assert.equal(findExisting({ platformArticleId: '42', appmsgid: '42', title: 'Same' }).views, 100)
+
+    // #28 & #30: partial flags and non-zeroing guards
+    assert.match(bgSrc, /if \(!hadValidResponse\) \{\s*return \{ revenue: null, failed: true, samples \}/)
+    assert.match(bgSrc, /partialWarnings\.push\('发布列表分页中断'\)/)
+    assert.match(bgSrc, /partialWarnings\.push\('群发列表分页中断'\)/)
+    assert.match(bgSrc, /\.\.\.\(audience \? \{ audience \} : \{\}\)/)
+    assert.match(bgSrc, /\.\.\.\(revenue \? \{ revenue \} : \{\}\)/)
+  })
+
+  it('#51 preserves omitted audience fields in both stores while allowing explicit zero updates', async () => {
+    const { ingestLocalPayload, readLocalDb } = await import('../extension/local-store.js')
+    const prevChrome = globalThis.chrome
+    const mem = {}
+    globalThis.chrome = {
+      storage: {
+        local: {
+          async get(keys) {
+            if (typeof keys === 'string') return { [keys]: mem[keys] }
+            return { ...mem }
+          },
+          async set(obj) { Object.assign(mem, obj) },
+        },
+      },
+    }
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-aud-'))
+    const store = new AnalyticsStore({
+      dataFile: join(tmpDir, 'metrics.json'),
+      articlesDir: join(tmpDir, 'articles'),
+    })
+    try {
+      const baseAud = {
+        totalFollowers: 1000,
+        netGain30d: 50,
+        genders: [{ label: '男', ratio: 60 }],
+        ages: [{ label: '26-35', ratio: 50 }],
+        provinces: [{ label: '广东', ratio: 20 }],
+      }
+      await ingestLocalPayload({ platform: 'wechat', audience: baseAud })
+      store.ingest({ platform: 'wechat', audience: baseAud })
+
+      // Growth failed, attr succeeded (follower fields omitted)
+      const attrOnly = {
+        genders: [{ label: '女', ratio: 55 }],
+        ages: [{ label: '18-25', ratio: 40 }],
+        provinces: [{ label: '上海', ratio: 25 }],
+      }
+      await ingestLocalPayload({ platform: 'wechat', audience: attrOnly })
+      store.ingest({ platform: 'wechat', audience: attrOnly })
+      for (const aud of [(await readLocalDb()).audienceByPlatform.wechat, store.readDb().audienceByPlatform.wechat]) {
+        assert.equal(aud.totalFollowers, 1000)
+        assert.equal(aud.netGain30d, 50)
+        assert.deepEqual(aud.genders, attrOnly.genders)
+        assert.deepEqual(aud.ages, attrOnly.ages)
+        assert.deepEqual(aud.provinces, attrOnly.provinces)
+      }
+
+      // Attr failed, growth succeeded (demographics omitted)
+      const growthOnly = { totalFollowers: 1200, netGain30d: 80 }
+      await ingestLocalPayload({ platform: 'wechat', audience: growthOnly })
+      store.ingest({ platform: 'wechat', audience: growthOnly })
+      for (const aud of [(await readLocalDb()).audienceByPlatform.wechat, store.readDb().audienceByPlatform.wechat]) {
+        assert.equal(aud.totalFollowers, 1200)
+        assert.equal(aud.netGain30d, 80)
+        assert.deepEqual(aud.genders, attrOnly.genders)
+        assert.deepEqual(aud.ages, attrOnly.ages)
+        assert.deepEqual(aud.provinces, attrOnly.provinces)
+      }
+
+      // Explicit zero update must still apply
+      await ingestLocalPayload({ platform: 'wechat', audience: { totalFollowers: 0, netGain30d: 0 } })
+      store.ingest({ platform: 'wechat', audience: { totalFollowers: 0, netGain30d: 0 } })
+      for (const aud of [(await readLocalDb()).audienceByPlatform.wechat, store.readDb().audienceByPlatform.wechat]) {
+        assert.equal(aud.totalFollowers, 0)
+        assert.equal(aud.netGain30d, 0)
+        assert.deepEqual(aud.genders, attrOnly.genders)
+      }
+    }
+    finally {
+      globalThis.chrome = prevChrome
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('#52 surfaces partial WeChat sync warnings in both single-platform and overview sync', async () => {
+    const { source } = await import('../extension/dashboard-source.js')
+    const prevChrome = globalThis.chrome
+    let nextResponses = {}
+    globalThis.chrome = {
+      permissions: { contains: async () => true, request: async () => true },
+      runtime: {
+        sendMessage: async msg => nextResponses[msg.type] || { ok: true },
+        onMessage: { addListener: () => {} },
+      },
+    }
+    try {
+      nextResponses = {
+        SYNC_NOW: { ok: true, partial: true, message: '部分同步：10 篇长文（部分失败：群发列表分页中断）' },
+        SYNC_X: { ok: true },
+      }
+      const single = await source.sync('wechat')
+      assert.equal(single.refresh, true)
+      assert.match(single.message, /部分同步/)
+
+      const overview = await source.sync('overview', true)
+      assert.equal(overview.refresh, true)
+      assert.match(overview.message, /公众号.*部分同步/)
+      assert.match(overview.message, /X同步成功/)
+    }
+    finally {
+      globalThis.chrome = prevChrome
+    }
+  })
+
   it('#24-#26,#34,#35 hardens mirror CORS, corrupted DB protection, cross-process locking, fuzzy binding, and MCP schema validation', async t => {
     const { AnalyticsStore } = await import('../server/store.mjs')
     const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-mirror-safety-'))
