@@ -1680,4 +1680,185 @@ describe('Issue regressions (#5, #6, #7)', () => {
       }
     }
   })
+
+  it('#38 migrates legacy wechat bindings to wechat_note and avoids splitting snapshots in both stores', async t => {
+    const {
+      emptyDb,
+      getLocalDashboardSummary,
+      ingestLocalPayload,
+      migrateLegacyNotesToPlatform,
+      readLocalDb,
+    } = await import('../extension/local-store.js')
+
+    const prevChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    t.after(() => {
+      if (prevChrome) Object.defineProperty(globalThis, 'chrome', prevChrome)
+      else delete globalThis.chrome
+    })
+
+    // --- Extension local-store.js ---
+    let backing = emptyDb()
+    backing.bindings = {
+      'wechat:123': 'custom-note-slug',
+      'wechat:456': 'old-slug',
+      'wechat_note:456': 'new-slug',
+    }
+    backing.notesBySlug = {
+      'custom-note-slug': 'keep me',
+      'old-slug': 'conflict note',
+    }
+    backing.snapshots = [
+      {
+        id: 'wx_123',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '123',
+        articleSlug: 'custom-note-slug',
+        title: 'Bound Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 20 },
+      },
+      {
+        id: 'wx_456',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '456',
+        articleSlug: 'old-slug',
+        title: 'Conflict Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 30 },
+      },
+    ]
+
+    globalThis.chrome = {
+      storage: {
+        local: {
+          get: async () => ({ c7sDb: structuredClone(backing) }),
+          set: async obj => {
+            if (obj.c7sDb) backing = structuredClone(obj.c7sDb)
+          },
+        },
+      },
+    }
+
+    const mig1 = await migrateLegacyNotesToPlatform(['123', '456'])
+    assert.equal(mig1.migrated, 2)
+    await ingestLocalPayload({
+      platform: 'wechat_note',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      items: [
+        { platformArticleId: '123', title: 'Bound Note', views: 55 },
+        { platformArticleId: '456', title: 'Conflict Note', views: 75 },
+      ],
+    })
+
+    const extDb = await readLocalDb()
+    assert.equal(extDb.bindings['wechat:123'], undefined)
+    assert.equal(extDb.bindings['wechat_note:123'], 'custom-note-slug')
+    assert.equal(extDb.bindings['wechat:456'], undefined)
+    assert.equal(extDb.bindings['wechat_note:456'], 'new-slug')
+    assert.equal(extDb.notesBySlug['custom-note-slug'], 'keep me')
+    assert.equal(extDb.notesBySlug['new-slug'], 'conflict note')
+    assert.equal(extDb.notesBySlug['old-slug'], undefined)
+    assert.ok(extDb.snapshots.filter(s => s.platformArticleId === '123').every(s => s.platform === 'wechat_note' && s.articleSlug === 'custom-note-slug'))
+    assert.ok(extDb.snapshots.filter(s => s.platformArticleId === '456').every(s => s.platform === 'wechat_note' && s.articleSlug === 'new-slug'))
+
+    const extNoteSummary = await getLocalDashboardSummary({ platform: 'wechat_note' })
+    assert.equal(extNoteSummary.kpi.articleCount, 2)
+    assert.equal(extNoteSummary.articles.find(a => a.slug === 'custom-note-slug').totals.views, 55)
+    assert.equal(extNoteSummary.articles.find(a => a.slug === 'custom-note-slug').note, 'keep me')
+    assert.equal(extNoteSummary.articles.find(a => a.slug === 'new-slug').totals.views, 75)
+    assert.equal(extNoteSummary.articles.find(a => a.slug === 'new-slug').note, 'conflict note')
+
+    // Idempotency: repeated migration and sync do not split or lose notes
+    const mig2 = await migrateLegacyNotesToPlatform(['123', '456'])
+    assert.equal(mig2.migrated, 0)
+    await ingestLocalPayload({
+      platform: 'wechat_note',
+      capturedAt: '2026-12-21T00:00:00.000Z',
+      items: [{ platformArticleId: '123', title: 'Bound Note', views: 90 }],
+    })
+    const extSummary2 = await getLocalDashboardSummary({ platform: 'wechat_note' })
+    assert.equal(extSummary2.kpi.articleCount, 2)
+    assert.equal(extSummary2.articles.find(a => a.slug === 'custom-note-slug').totals.views, 90)
+    assert.equal(extSummary2.articles.find(a => a.slug === 'custom-note-slug').note, 'keep me')
+
+    // --- Mirror server/store.mjs ---
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-issue-38-'))
+    t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+    const store = new AnalyticsStore({ articlesDir: tmpDir, dataFile: join(tmpDir, 'metrics.json') })
+    const initial = store.readDb()
+    initial.bindings = {
+      'wechat:123': 'custom-note-slug',
+      'wechat:456': 'old-slug',
+      'wechat_note:456': 'new-slug',
+    }
+    initial.notesBySlug = {
+      'custom-note-slug': 'keep me',
+      'old-slug': 'conflict note',
+    }
+    initial.snapshots = [
+      {
+        id: 'wx_123',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '123',
+        articleSlug: 'custom-note-slug',
+        title: 'Bound Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 20 },
+      },
+      {
+        id: 'wx_456',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '456',
+        articleSlug: 'old-slug',
+        title: 'Conflict Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 30 },
+      },
+    ]
+    store.writeDb(initial)
+
+    store.ingest({
+      platform: 'wechat_note',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      items: [
+        { platformArticleId: '123', title: 'Bound Note', views: 55 },
+        { platformArticleId: '456', title: 'Conflict Note', views: 75 },
+      ],
+    })
+    store.ingest({
+      platform: 'wechat_note',
+      capturedAt: '2026-12-21T00:00:00.000Z',
+      items: [{ platformArticleId: '123', title: 'Bound Note', views: 90 }],
+    })
+
+    const mirrorDb = store.readDb()
+    assert.equal(mirrorDb.bindings['wechat:123'], undefined)
+    assert.equal(mirrorDb.bindings['wechat_note:123'], 'custom-note-slug')
+    assert.equal(mirrorDb.bindings['wechat:456'], undefined)
+    assert.equal(mirrorDb.bindings['wechat_note:456'], 'new-slug')
+    assert.equal(mirrorDb.notesBySlug['custom-note-slug'], 'keep me')
+    assert.equal(mirrorDb.notesBySlug['new-slug'], 'conflict note')
+    assert.equal(mirrorDb.notesBySlug['old-slug'], undefined)
+    assert.ok(mirrorDb.snapshots.filter(s => s.platformArticleId === '123').every(s => s.platform === 'wechat_note' && s.articleSlug === 'custom-note-slug'))
+    assert.ok(mirrorDb.snapshots.filter(s => s.platformArticleId === '456').every(s => s.platform === 'wechat_note' && s.articleSlug === 'new-slug'))
+
+    const mirrorSummary = store.getDashboardSummary({ platform: 'wechat_note' })
+    assert.equal(mirrorSummary.kpi.articleCount, 2)
+    assert.equal(mirrorSummary.articles.find(a => a.slug === 'custom-note-slug').totals.views, 90)
+    assert.equal(mirrorSummary.articles.find(a => a.slug === 'custom-note-slug').note, 'keep me')
+    assert.equal(mirrorSummary.articles.find(a => a.slug === 'new-slug').totals.views, 75)
+    assert.equal(mirrorSummary.articles.find(a => a.slug === 'new-slug').note, 'conflict note')
+  })
 })

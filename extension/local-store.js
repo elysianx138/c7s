@@ -216,6 +216,23 @@ export function migrateLegacyNotesToPlatform(rawIds = []) {
   return withDbLock(async () => {
     const db = await readLocalDb()
     let migrated = 0
+    let changed = false
+
+    for (const normId of idSet) {
+      const oldKey = `wechat:${normId}`
+      const oldKey1 = `wechat:${normId}_1`
+      const newKey = `wechat_note:${normId}`
+      const oldBound = db.bindings[oldKey] || db.bindings[oldKey1]
+      if (oldBound) {
+        if (!db.bindings[newKey]) {
+          db.bindings[newKey] = oldBound
+        }
+        delete db.bindings[oldKey]
+        delete db.bindings[oldKey1]
+        changed = true
+      }
+    }
+
     for (const snap of db.snapshots) {
       if (snap.platform !== 'wechat') continue
       const normId = normalizePlatformArticleId('wechat', snap.platformArticleId)
@@ -223,17 +240,32 @@ export function migrateLegacyNotesToPlatform(rawIds = []) {
       const oldSlug = snap.articleSlug
       snap.platform = 'wechat_note'
       snap.platformArticleId = normId
-      if (oldSlug === `ext:wechat:${normId}` || oldSlug === `ext:wechat:${normId}_1`) {
-        const newSlug = `ext:wechat_note:${normId}`
-        snap.articleSlug = newSlug
-        if (db.notesBySlug[oldSlug] && !db.notesBySlug[newSlug]) {
-          db.notesBySlug[newSlug] = db.notesBySlug[oldSlug]
+      const newKey = `wechat_note:${normId}`
+      const boundSlug = db.bindings[newKey]
+      let targetSlug
+      if (boundSlug) {
+        targetSlug = boundSlug
+      }
+      else if (oldSlug === `ext:wechat:${normId}` || oldSlug === `ext:wechat:${normId}_1`) {
+        targetSlug = `ext:wechat_note:${normId}`
+      }
+      else {
+        targetSlug = oldSlug
+        if (oldSlug) {
+          db.bindings[newKey] = oldSlug
+        }
+      }
+      if (targetSlug !== oldSlug) {
+        snap.articleSlug = targetSlug
+        if (db.notesBySlug[oldSlug] && !db.notesBySlug[targetSlug]) {
+          db.notesBySlug[targetSlug] = db.notesBySlug[oldSlug]
           delete db.notesBySlug[oldSlug]
         }
       }
       migrated++
+      changed = true
     }
-    if (migrated > 0) await writeLocalDb(db)
+    if (changed) await writeLocalDb(db)
     return { ok: true, migrated }
   })
 }
