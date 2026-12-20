@@ -7,8 +7,9 @@ c7s (`Creator Analytics`) runs 100% locally with zero third-party cloud uploads,
 ## Key Files
 
 - [README.md](./README.md): User guide, quick start (no Node.js required), permission transparency table, and MCP setup.
-- [extension/manifest.json](./extension/manifest.json): Chrome/Edge MV3 manifest declaring `storage`, `unlimitedStorage`, `alarms`, `tabs`, `https://mp.weixin.qq.com/*`, `http://127.0.0.1:8810/*`, and optional `cookies` + `https://x.com/*` for X sync.
-- [extension/background.js](./extension/background.js): Extension service worker handling batch WeChat Official Account pagination, completion rates, publisher ad revenue, audience persona sync, and X sync orchestration.
+- [extension/manifest.json](./extension/manifest.json): Chrome/Edge MV3 manifest declaring `storage`, `unlimitedStorage`, `alarms`, `tabs`, `https://mp.weixin.qq.com/*`, `http://127.0.0.1:8810/*`, and optional `cookies` + `https://x.com/*` (X sync) and `https://channels.weixin.qq.com/*` (WeChat Channels sync).
+- [extension/background.js](./extension/background.js): Extension service worker handling batch WeChat Official Account pagination, completion rates, publisher ad revenue, audience persona sync, and X / Channels sync orchestration.
+- [extension/channels-adapter.js](./extension/channels-adapter.js): Same-origin WeChat Channels adapter fetching post metrics and audience summary.
 - [extension/x-adapter.js](./extension/x-adapter.js): Same-origin X (Twitter) GraphQL adapter fetching timeline tweets (`UserOriginalsTimeline`), creator 15-metric analytics (`contentPageQuery`), and follower quality (`accountOverviewDailyQuery`).
 - [extension/local-store.js](./extension/local-store.js): Browser-side multi-platform local storage engine (`c7sDb`), cross-day delta calculation, long-tail detection, 14-day trend series, and JSON backup import/export.
 - [extension/dashboard.html](./extension/dashboard.html): Standalone extension analytics dashboard UI (cross-platform Overview, polymorphic WeChat & X views, log-scale quadrants, dual-tab trends, inline drawers, privacy blur mode, PNG/CSV/Markdown/JSON exports, and one-click Copy for AI).
@@ -20,7 +21,7 @@ c7s (`Creator Analytics`) runs 100% locally with zero third-party cloud uploads,
 
 Run with `node server/mcp.mjs` (Node.js >= 22.0.0). Env vars: `C7S_DATA_FILE` (or `ANALYTICS_DB`, default `data/metrics.json`), `ARTICLES_DIR` (default `../articles`). Never write non-JSON-RPC output to `stdout`.
 
-- **Tools (7)** (the 6 query tools accept `platform: "wechat" | "x"`, defaulting to `"wechat"`):
+- **Tools (7)** (the 6 query tools accept `platform: "wechat" | "wechat_note" | "channels" | "x"`, defaulting to `"wechat"`):
   - `get_account_overview`: Scoped KPIs (`all`/`30d`/`7d`), 30-day WeChat publisher revenue & eCPM or X creator analytics (`bookmarks`, `detailExpands`, `profileVisits`, `urlClicks`) and follower quality (`verifiedFollowers`, `verifiedFollowerRatePct`, `activeFollowers24h`), audience demographics, and cross-day deltas.
   - `list_articles`: Filter (including X `postType`), sort, and paginate tracked items with views/impressions, completion rates, bookmarks, detail expands, interaction/share/follow rates, baseline ratios, and local notes.
   - `get_quadrant_breakdown`: Split WeChat articles (median views × mean completion rate) or X posts (median impressions × mean bookmark/interaction rate) into 4 quadrants.
@@ -51,5 +52,5 @@ When a user asks you to download, install, or configure `c7s`, execute these ste
 
 ## Optional
 
-- [package.json](./package.json): Repository metadata (`v1.2.0`) and optional Node HTTP startup scripts (`start`, `start:bg`, `start:no-browser`).
+- [package.json](./package.json): Repository metadata (`v1.3.0`) and optional Node HTTP startup scripts (`start`, `start:bg`, `start:no-browser`).
 - [web/index.html](./web/index.html): Static frontend served by the optional local Node server (`server/index.mjs`).

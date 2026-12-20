@@ -7,8 +7,8 @@
 </picture>
 
 <p>
-  <strong>微信公众号 + 𝕏 (Twitter) 纯本地数据看板浏览器扩展 + 零依赖本地 MCP Server</strong><br />
-  <sub>Local-first Chrome / Edge Manifest V3 analytics extension and zero-dependency stdio MCP server for WeChat Official Account &amp; X (Twitter).</sub>
+  <strong>微信生态（公众号 / 贴图号 / 视频号）+ 𝕏 (Twitter) 纯本地数据看板浏览器扩展 + 零依赖本地 MCP Server</strong><br />
+  <sub>Local-first Chrome / Edge Manifest V3 analytics extension and zero-dependency stdio MCP server for WeChat Ecosystem &amp; X (Twitter).</sub>
 </p>
 
 <p>
@@ -37,7 +37,7 @@
 
 **c7s**（*Creator Analytics*）是一款面向创作者的**纯本地浏览器扩展**。安装后无需启动任何后端服务，直接在浏览器本地同步**微信公众号**与 **𝕏 (Twitter)** 的历史内容表现、读者/粉丝质量与跨日增量，提供跨平台概览与多态分析看板，并支持一键导出给大模型或通过标准 **MCP（Model Context Protocol）** 接入 AI 助手进行本地分析。
 
-> **当前支持平台**：**微信公众号（`mp.weixin.qq.com`）** + **𝕏 / Twitter（`x.com`）**；浏览器扩展本体**零 Node.js 依赖**，所有数据仅保存在本地浏览器的 `chrome.storage.local` 中。
+> **当前支持平台**：**微信生态** —— 公众号文章（`mp.weixin.qq.com`）、贴图号（`wechat_note` 独立子视图）、视频号（`channels.weixin.qq.com`，按需可选授权）—— 以及 **𝕏 / Twitter（`x.com`，按需可选授权）**；浏览器扩展本体**零 Node.js 依赖**，所有数据仅保存在本地浏览器的 `chrome.storage.local` 中。
 
 ---
 
@@ -78,7 +78,7 @@
 浏览器扩展开箱即用，**无需安装 Node.js 或执行 `npm install`**。
 
 1. **获取扩展（二选一）**
-   - **直接下载安装包（推荐）**：前往 [GitHub Releases](https://github.com/elysianx138/c7s/releases) 下载最新 `c7s-extension-v1.2.0.zip` 并解压到本地目录；
+   - **直接下载安装包（推荐）**：前往 [GitHub Releases](https://github.com/elysianx138/c7s/releases) 下载最新 `c7s-extension-v1.3.0.zip` 并解压到本地目录；
    - **或克隆仓库**：
      ```bash
      git clone https://github.com/elysianx138/c7s.git
@@ -101,8 +101,8 @@
 
 | 模块 | 能力说明 |
 | :--- | :--- |
-| **双平台同源同步** | **微信公众号**：批量分页拉取全部历史文章、完读率与读后涨粉、100 粉流量主近 30 日收益与曝光/点击/eCPM、粉丝与省市区画像。<br />**𝕏 (Twitter)**：同源 GraphQL 分页拉取公开原创帖（默认 `90 天 / 5 页 / 200 条` 轻量上限保护大号，优先保留非评论内容），并为开启 Creator Analytics 的账号补充 `contentPageQuery`（15 项深度指标：曝光、书签、详情展开、主页访问、外链点击、贴内涨粉等）及 `accountOverviewDailyQuery`（蓝标粉占比、24h 活跃粉丝占比）。 |
-| **跨平台与多态看板** | 提供 **概览（Overview）** 跨平台对照、**公众号** 视角（阅读 × 完读率四象限、`收益与曝光` / `阅读趋势` 双 Tab 图表）与 **𝕏** 视角（曝光 × 书签/互动率四象限、互动转化漏斗、默认过滤评论的 `原创/串推/引用` 主视图且支持一键切回评论）；双平台均支持 `全部` / `近 30 天` / `近 7 天` 切片、长尾起量榜与明细表格分页（`上一页 / 下一页` + `20/50/100 条/页`），并支持顶部 **EN / 中文** 一键双语切换。 |
+| **多平台同源同步** | **微信生态**：批量分页拉取全部历史公众号文章、完读率与读后涨粉、100 粉流量主近 30 日收益与曝光/点击/eCPM、粉丝与省市区画像；独立拆分**贴图号（`wechat_note`）**视图（复用画像但不重复计入总粉丝）；支持按需授权同步**视频号（`channels`）**内容与受众数据。<br />**𝕏 (Twitter)**：同源 GraphQL 分页拉取公开原创帖（默认 `90 天 / 5 页 / 200 条` 轻量上限保护大号，优先保留非评论内容），并为开启 Creator Analytics 的账号补充 `contentPageQuery`（15 项深度指标：曝光、书签、详情展开、主页访问、外链点击、贴内涨粉等）及 `accountOverviewDailyQuery`（蓝标粉占比、24h 活跃粉丝占比）。 |
+| **跨平台与多态看板** | 提供 **概览（Overview）** 跨平台对照、**微信** 视角（支持 **文章 / 贴图号 / 视频号** 子标签切换，阅读 × 完读率四象限、`收益与曝光` / `阅读趋势` 双 Tab 图表）与 **𝕏** 视角（曝光 × 书签/互动率四象限、互动转化漏斗、默认过滤评论的 `原创/串推/引用` 主视图且支持一键切回评论）；支持 `全部` / `近 30 天` / `近 7 天` 切片、长尾起量榜与明细表格分页（`上一页 / 下一页` + `20/50/100 条/页`），并支持顶部 **EN / 中文** 一键双语切换。 |
 | **单篇/单帖行内抽屉** | 点击表格任意文章或推文即可原地展开：全盘均值对比倍率、跨日走势图、仅本地保存的实验备注，以及原文直达链接。 |
 | **隐私与资产导出** | 顶栏一键开启 **隐私/录屏模式（👁）** 模糊敏感金额与粉丝数（不影响公开推文互动）；支持导出 **复盘卡片（PNG）**、**明细表格（CSV）**、**复盘摘要（Markdown）** 与 **全量备份 / 导入恢复（JSON）**。 |
 | **AI 协同分析** | 顶栏一键 **「复制给 AI」** 生成结构化 Markdown 上下文（自动遵循隐私模式）；也可配置零依赖本地 **MCP Server** 让 Claude / Cursor / Codex 通过 `platform: "wechat" \| "x"` 直接查询双平台数据。 |
@@ -120,6 +120,7 @@
 | `tabs` | API 权限 | 查找当前浏览器已打开的 `mp.weixin.qq.com` 标签页以读取当前登录会话 `token` |
 | `https://mp.weixin.qq.com/*` | 宿主权限 | 仅在你的本地浏览器内直接请求微信公众平台官方接口拉取你自己的后台数据（批量接口优先，避免频繁请求高风控单篇接口） |
 | `cookies` + `https://x.com/*` | 可选权限（按需申请） | 仅在用户首次同步 𝕏 数据时弹窗申请，用于在本地浏览器同源读取当前 `x.com` 会话 Cookie（`ct0` / `twid`）并直连 X GraphQL 接口，绝不上传第三方 |
+| `https://channels.weixin.qq.com/*` | 可选权限（按需申请） | 仅在用户首次同步微信视频号数据时弹窗申请，用于在本地浏览器直接读取你的视频号内容与受众数据 |
 | `http://127.0.0.1:8810/*` | 宿主权限 | 可选：当你在本机主动启动本地 Node 镜像服务时，将同步结果静默写入本机 `data/metrics.json` 供 MCP 读取 |
 
 ---
@@ -157,7 +158,7 @@
 
 #### 7 个 MCP Tools
 
-（前 6 个查询类 Tool 均支持可选参数 `platform: "wechat" | "x"`，默认 `"wechat"`）
+（前 6 个查询类 Tool 均支持可选参数 `platform: "wechat" | "wechat_note" | "channels" | "x"`，默认 `"wechat"`）
 
 | Tool 名称 | 说明 |
 | :--- | :--- |
@@ -213,7 +214,7 @@ flowchart LR
 
 ```text
 c7s/
-├── extension/          # Chrome / Edge MV3 独立扩展（含 popup、跨平台看板、local-store 与微信/X 同步适配 x-adapter.js）
+├── extension/          # Chrome / Edge MV3 独立扩展（含 popup、跨平台看板、local-store 与微信/视频号/X 同步适配）
 ├── server/             # 零依赖 Node.js (>=22) 服务端：MCP stdio server (mcp.mjs)、本地镜像 (index.mjs)、存储引擎 (store.mjs)
 ├── web/                # 可选本地 Node 服务对应的前端静态页面
 ├── tests/              # 零依赖自动化测试与不变量门禁（node --test tests/c7s.test.mjs）

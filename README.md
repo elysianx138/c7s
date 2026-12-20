@@ -7,7 +7,7 @@
 </picture>
 
 <p>
-  <strong>Local-first Chrome / Edge MV3 Analytics Extension &amp; Zero-Dependency MCP Server for 𝕏 (Twitter) &amp; WeChat Official Account</strong><br />
+  <strong>Local-first Chrome / Edge MV3 Analytics Extension &amp; Zero-Dependency MCP Server for WeChat Ecosystem (Articles, Image Notes, Channels) &amp; 𝕏 (Twitter)</strong><br />
   <sub>Stop taking 5 dashboard screenshots to feed Claude or ChatGPT. Sync locally, spot long-tail movers, and query your real metrics directly via MCP.</sub>
 </p>
 
@@ -37,7 +37,7 @@
 
 **c7s** (*Creator Analytics*) is a **100% local-first browser extension** built for indie hackers, AI-assisted creators, and one-person companies (OPCs). Without spinning up any cloud backend, it syncs your **𝕏 (Twitter)** and **WeChat Official Account** performance directly inside your browser, captures cross-day deltas and long-tail resurfaces, and exposes structured analytics to your AI coding or writing assistant via one-click **Copy for AI** or a zero-dependency **MCP (Model Context Protocol)** server.
 
-> **Supported Platforms**: **𝕏 / Twitter (`x.com`)** + **WeChat Official Account (`mp.weixin.qq.com`)**. The extension requires **zero Node.js setup** and persists everything locally in `chrome.storage.local`.
+> **Supported Platforms**: **WeChat Ecosystem** — Official Account Articles (`mp.weixin.qq.com`), Image Notes (`wechat_note`), and Channels (`channels.weixin.qq.com`, optional on-demand) — plus **𝕏 / Twitter (`x.com`, optional on-demand)**. The extension requires **zero Node.js setup** and persists everything locally in `chrome.storage.local`.
 
 ---
 
@@ -78,7 +78,7 @@ Please install and set up c7s (https://github.com/elysianx138/c7s) for me by fol
 The Chrome / Edge extension works out of the box—**no Node.js installation or `npm install` required**.
 
 1. **Get the extension**
-   - **Download release (recommended)**: Grab `c7s-extension-v1.2.0.zip` from [GitHub Releases](https://github.com/elysianx138/c7s/releases) and unzip it;
+   - **Download release (recommended)**: Grab `c7s-extension-v1.3.0.zip` from [GitHub Releases](https://github.com/elysianx138/c7s/releases) and unzip it;
    - **Or clone this repo**:
      ```bash
      git clone https://github.com/elysianx138/c7s.git
@@ -101,8 +101,8 @@ The Chrome / Edge extension works out of the box—**no Node.js installation or 
 
 | Module | What It Does |
 | :--- | :--- |
-| **Same-Origin Multi-Platform Sync** | **𝕏 (Twitter)**: GraphQL pagination for public posts (lightweight default cap of `90D / 5 pages / 200 items` prioritizing non-replies to protect large accounts), plus `contentPageQuery` (15 Creator Analytics metrics: impressions, bookmarks, detail expands, profile visits, URL clicks, follows) and `accountOverviewDailyQuery` (verified follower share & 24h active followers).<br />**WeChat Official Account**: Batch-first pagination across published articles, completion rate, post-read follows, 30D Ad Revenue / eCPM, and audience gender/age/region demographics. |
-| **Objective Multi-View Dashboard** | Switch seamlessly between **Overview** (cross-platform side-by-side), **𝕏** (`Impressions × Bookmark Rate` quadrant, Engagement & Conversion Funnel, post-type filter hiding replies by default), and **WeChat** (`Views × Completion` quadrant, dual `Revenue & Ads / Views Trend` chart). Includes `All / 30D / 7D` slicing, cross-day **Movers** (long-tail >7D badges), paginated metrics table (`20/50/100`), and instant **EN / 中文** switching. |
+| **Same-Origin Multi-Platform Sync** | **WeChat Ecosystem**: Batch-first pagination across published Official Account articles (completion rate, post-read follows, 30D Ad Revenue / eCPM, demographics), separated **Image Notes (`wechat_note`)** sub-tab sharing account demographics without double counting, and optional on-demand **WeChat Channels (`channels`)** sync.<br />**𝕏 (Twitter)**: GraphQL pagination for public posts (lightweight default cap of `90D / 5 pages / 200 items` prioritizing non-replies to protect large accounts), plus `contentPageQuery` (15 Creator Analytics metrics: impressions, bookmarks, detail expands, profile visits, URL clicks, follows) and `accountOverviewDailyQuery` (verified follower share & 24h active followers). |
+| **Objective Multi-View Dashboard** | Switch seamlessly between **Overview** (cross-platform side-by-side), **WeChat** (dedicated **Articles / Image Notes / Channels** sub-tabs, `Views × Completion` quadrant, dual `Revenue & Ads / Views Trend` chart), and **𝕏** (`Impressions × Bookmark Rate` quadrant, Engagement & Conversion Funnel, post-type filter hiding replies by default). Includes `All / 30D / 7D` slicing, cross-day **Movers** (long-tail >7D badges), paginated metrics table (`20/50/100`), and instant **EN / 中文** switching. |
 | **Inline Post / Article Drawer** | Click any row or quadrant dot to expand in place: benchmark multipliers against your own median/average, cross-day impression/view history sparkline, private local experiment notes, and direct link to the original post. |
 | **Privacy Mode & Portable Exports** | One-click **Privacy / Screen-share Mode (👁)** blurs sensitive follower counts and revenue figures before screenshots or demos. Export **Summary Cards (PNG)**, **Metrics Tables (CSV)**, **Markdown Reports**, and **Full JSON Backups / Restores**. |
 | **AI & Local MCP Integration** | Click **Copy for AI** to put a high-density Markdown context (honoring privacy blur) on your clipboard—zero setup. Or attach the zero-dependency **MCP Server** so Claude Desktop, Cursor, or Codex can query `platform: "x" \| "wechat"` natively. |
@@ -120,6 +120,7 @@ The Chrome / Edge extension works out of the box—**no Node.js installation or 
 | `tabs` | API | Detect an open `mp.weixin.qq.com` tab in your browser to reuse your active MP session `token` |
 | `https://mp.weixin.qq.com/*` | Host | Fetch your own WeChat MP batch analytics directly from your browser session (avoids risky per-article detail loops) |
 | `cookies` + `https://x.com/*` | Optional (On-Demand) | Requested only when you click **Sync Now** on 𝕏; reads active `x.com` session cookies (`ct0` / `twid`) for same-origin GraphQL requests |
+| `https://channels.weixin.qq.com/*` | Optional (On-Demand) | Requested only when you click **Sync Now** on WeChat Channels; fetches your own Channels post metrics and audience summary directly inside your browser |
 | `http://127.0.0.1:8810/*` | Host | Optional: mirrors synced snapshots to your local `data/metrics.json` only if you run the local Node mirror server |
 
 ---
@@ -157,7 +158,7 @@ Click **Copy for AI** in the dashboard topbar to copy a structured Markdown summ
 
 #### 7 MCP Tools
 
-(The 6 query tools accept optional `platform: "wechat" | "x"`, defaulting to `"wechat"`.)
+(The 6 query tools accept optional `platform: "wechat" | "wechat_note" | "channels" | "x"`, defaulting to `"wechat"`.)
 
 | Tool | Description |
 | :--- | :--- |
@@ -207,7 +208,7 @@ flowchart LR
 
 ```text
 c7s/
-├── extension/          # Standalone Chrome / Edge MV3 extension (popup, dashboard, local-store, x-adapter.js)
+├── extension/          # Standalone Chrome / Edge MV3 extension (popup, dashboard, local-store, x-adapter.js, channels-adapter.js)
 ├── server/             # Zero-dependency Node.js (>=22) backend: MCP stdio server (mcp.mjs), local mirror (index.mjs), store (store.mjs)
 ├── web/                # Frontend dashboard served by the optional local Node mirror
 ├── tests/              # Zero-dependency automated test & security invariant gate (node --test tests/c7s.test.mjs)
