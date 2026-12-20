@@ -2031,4 +2031,39 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.equal(formatZh(sample), sample)
     assert.equal(formatEn(sample), 'Synced: 44 articles (44 with views) + 3 notes + audience · rev ¥10.87')
   })
+
+  it('#36-#37 ignores stale dashboard fetches on rapid switch and escapes sync log HTML', async () => {
+    const dashSrc = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
+    assert.match(dashSrc, /if \(reqId !== dashboardFetchSeq \|\| state\.platform !== reqPlatform\) return/)
+    assert.match(dashSrc, /badge-\$\{escapeHtml\(String\(log\.platform \|\| ''\)\)\}/)
+    assert.match(dashSrc, /escapeHtml\(sourceLabel\[log\.source\] \|\| String\(log\.source \|\| ''\)\)/)
+    assert.match(dashSrc, /escapeHtml\(fmtTime\(log\.capturedAt\)\)/)
+
+    // Verify out-of-order fetch responses cannot overwrite the active platform
+    const fnMatch = dashSrc.match(/let dashboardFetchSeq = 0\n\nasync function fetchDashboard[\s\S]*?\n\}/)
+    assert.ok(fnMatch)
+    let resolveWx
+    let resolveX
+    const rendered = []
+    const state = { platform: 'wechat', lastSignature: '', overviewData: null }
+    const source = {
+      getDashboard({ platform }) {
+        return new Promise((resolve) => {
+          if (platform === 'wechat') resolveWx = resolve
+          else resolveX = resolve
+        })
+      },
+    }
+    const fetchDashboard = new Function('state', 'source', 'renderAll', `${fnMatch[0]}\nreturn fetchDashboard`)(
+      state, source, data => rendered.push(data.tag),
+    )
+    const pWx = fetchDashboard({ force: true })
+    state.platform = 'x'
+    const pX = fetchDashboard({ force: true })
+    resolveX({ tag: 'x-data', updatedAt: '2' })
+    await pX
+    resolveWx({ tag: 'wx-stale', updatedAt: '1' })
+    await pWx
+    assert.deepEqual(rendered, ['x-data'])
+  })
 })
