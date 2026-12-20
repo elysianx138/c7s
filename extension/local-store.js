@@ -3,6 +3,13 @@
 
 const DB_KEY = 'c7sDb'
 
+let dbWriteQueue = Promise.resolve()
+function withDbLock(fn) {
+  const run = dbWriteQueue.then(fn, fn)
+  dbWriteQueue = run.catch(() => {})
+  return run
+}
+
 import { normalizePlatformArticleId, summarizeDashboard } from './dashboard-summary.js'
 export { PLATFORM_LABELS } from './dashboard-summary.js'
 
@@ -78,148 +85,154 @@ export async function writeLocalDb(db) {
   return db
 }
 
-export async function ingestLocalPayload(payload) {
+export function ingestLocalPayload(payload) {
   if (!payload || typeof payload !== 'object') {
-    throw new Error('Invalid payload')
+    return Promise.reject(new Error('Invalid payload'))
   }
-  const platform = String(payload.platform || 'wechat').toLowerCase()
-  const items = Array.isArray(payload.items) ? payload.items : []
-  const hasAudience = payload.audience && typeof payload.audience === 'object'
-  const hasRevenue = payload.revenue && typeof payload.revenue === 'object'
+  return withDbLock(async () => {
+    const platform = String(payload.platform || 'wechat').toLowerCase()
+    const items = Array.isArray(payload.items) ? payload.items : []
+    const hasAudience = payload.audience && typeof payload.audience === 'object'
+    const hasRevenue = payload.revenue && typeof payload.revenue === 'object'
 
-  const capturedAt = payload.capturedAt || new Date().toISOString()
-  const source = String(payload.source || 'extension')
-  const db = await readLocalDb()
+    const capturedAt = payload.capturedAt || new Date().toISOString()
+    const source = String(payload.source || 'extension')
+    const db = await readLocalDb()
 
-  if (hasAudience) {
-    const aud = {
-      capturedAt,
-      source,
-      totalFollowers: toNumber(payload.audience.totalFollowers),
-      netGain30d: Number(payload.audience.netGain30d || 0),
-      genders: Array.isArray(payload.audience.genders) ? payload.audience.genders : [],
-      ages: Array.isArray(payload.audience.ages) ? payload.audience.ages : [],
-      provinces: Array.isArray(payload.audience.provinces) ? payload.audience.provinces : [],
-    }
-    if (payload.audience.handle) aud.handle = String(payload.audience.handle)
-    if (payload.audience.following !== undefined) aud.following = toNumber(payload.audience.following)
-    if (payload.audience.isBlueVerified !== undefined) aud.isBlueVerified = Boolean(payload.audience.isBlueVerified)
-    if (payload.audience.totalPosts !== undefined) aud.totalPosts = toNumber(payload.audience.totalPosts)
-    if (payload.audience.verifiedFollowers !== undefined) aud.verifiedFollowers = toNumber(payload.audience.verifiedFollowers)
-    if (payload.audience.activeFollowers24h !== undefined) aud.activeFollowers24h = toNumber(payload.audience.activeFollowers24h)
-    db.audienceByPlatform[platform] = aud
-  }
-
-  if (hasRevenue) {
-    db.revenueByPlatform[platform] = {
-      capturedAt,
-      source,
-      enabled: Boolean(payload.revenue.enabled),
-      total30d: Number(payload.revenue.total30d || 0),
-      exposureCount: toNumber(payload.revenue.exposureCount),
-      clickCount: toNumber(payload.revenue.clickCount),
-      reqSuccCount: toNumber(payload.revenue.reqSuccCount),
-      ecpm: toNumber(payload.revenue.ecpm),
-      currency: payload.revenue.currency || 'CNY',
-      note: payload.revenue.note || '',
-      daily: Array.isArray(payload.revenue.daily) ? payload.revenue.daily : [],
-    }
-  }
-
-  let accepted = 0
-  for (const raw of items) {
-    if (!raw || !raw.title) continue
-    const platformArticleId = normalizePlatformArticleId(platform, raw.platformArticleId || normalizeTitle(raw.title) || Date.now())
-    const bindingKey = `${platform}:${platformArticleId}`
-    const articleSlug = db.bindings[bindingKey] || raw.articleSlug || `ext:${platform}:${platformArticleId}`
-
-    const metrics = {
-      views: toNumber(raw.views ?? raw.metrics?.views),
-      impressions: toNumber(raw.impressions ?? raw.metrics?.impressions),
-      ctr: toNumber(raw.ctr ?? raw.metrics?.ctr),
-      likes: toNumber(raw.likes ?? raw.metrics?.likes),
-      comments: toNumber(raw.comments ?? raw.metrics?.comments),
-      shares: toNumber(raw.shares ?? raw.metrics?.shares),
-      followers: toNumber(raw.followers ?? raw.metrics?.followers),
-      completionRate: toNumber(raw.completionRate ?? raw.metrics?.completionRate),
-      revenue: toNumber(raw.revenue ?? raw.metrics?.revenue),
-      bookmarks: toNumber(raw.bookmarks ?? raw.metrics?.bookmarks),
-      reposts: toNumber(raw.reposts ?? raw.metrics?.reposts),
-      quotes: toNumber(raw.quotes ?? raw.metrics?.quotes),
-      detailExpands: toNumber(raw.detailExpands ?? raw.metrics?.detailExpands),
-      profileVisits: toNumber(raw.profileVisits ?? raw.metrics?.profileVisits),
-      urlClicks: toNumber(raw.urlClicks ?? raw.metrics?.urlClicks),
-      engagements: toNumber(raw.engagements ?? raw.metrics?.engagements),
-      mediaViews: toNumber(raw.mediaViews ?? raw.metrics?.mediaViews),
+    if (hasAudience) {
+      const aud = {
+        capturedAt,
+        source,
+        totalFollowers: toNumber(payload.audience.totalFollowers),
+        netGain30d: Number(payload.audience.netGain30d || 0),
+        genders: Array.isArray(payload.audience.genders) ? payload.audience.genders : [],
+        ages: Array.isArray(payload.audience.ages) ? payload.audience.ages : [],
+        provinces: Array.isArray(payload.audience.provinces) ? payload.audience.provinces : [],
+      }
+      if (payload.audience.handle) aud.handle = String(payload.audience.handle)
+      if (payload.audience.following !== undefined) aud.following = toNumber(payload.audience.following)
+      if (payload.audience.isBlueVerified !== undefined) aud.isBlueVerified = Boolean(payload.audience.isBlueVerified)
+      if (payload.audience.totalPosts !== undefined) aud.totalPosts = toNumber(payload.audience.totalPosts)
+      if (payload.audience.verifiedFollowers !== undefined) aud.verifiedFollowers = toNumber(payload.audience.verifiedFollowers)
+      if (payload.audience.activeFollowers24h !== undefined) aud.activeFollowers24h = toNumber(payload.audience.activeFollowers24h)
+      db.audienceByPlatform[platform] = aud
     }
 
-    const snap = {
-      id: `${platform}_${platformArticleId}_${Date.now()}_${accepted}`,
+    if (hasRevenue) {
+      db.revenueByPlatform[platform] = {
+        capturedAt,
+        source,
+        enabled: Boolean(payload.revenue.enabled),
+        total30d: Number(payload.revenue.total30d || 0),
+        exposureCount: toNumber(payload.revenue.exposureCount),
+        clickCount: toNumber(payload.revenue.clickCount),
+        reqSuccCount: toNumber(payload.revenue.reqSuccCount),
+        ecpm: toNumber(payload.revenue.ecpm),
+        currency: payload.revenue.currency || 'CNY',
+        note: payload.revenue.note || '',
+        daily: Array.isArray(payload.revenue.daily) ? payload.revenue.daily : [],
+      }
+    }
+
+    let accepted = 0
+    for (const raw of items) {
+      if (!raw || !raw.title) continue
+      const platformArticleId = normalizePlatformArticleId(platform, raw.platformArticleId || normalizeTitle(raw.title) || Date.now())
+      const bindingKey = `${platform}:${platformArticleId}`
+      const articleSlug = db.bindings[bindingKey] || raw.articleSlug || `ext:${platform}:${platformArticleId}`
+
+      const metrics = {
+        views: toNumber(raw.views ?? raw.metrics?.views),
+        impressions: toNumber(raw.impressions ?? raw.metrics?.impressions),
+        ctr: toNumber(raw.ctr ?? raw.metrics?.ctr),
+        likes: toNumber(raw.likes ?? raw.metrics?.likes),
+        comments: toNumber(raw.comments ?? raw.metrics?.comments),
+        shares: toNumber(raw.shares ?? raw.metrics?.shares),
+        followers: toNumber(raw.followers ?? raw.metrics?.followers),
+        completionRate: toNumber(raw.completionRate ?? raw.metrics?.completionRate),
+        revenue: toNumber(raw.revenue ?? raw.metrics?.revenue),
+        bookmarks: toNumber(raw.bookmarks ?? raw.metrics?.bookmarks),
+        reposts: toNumber(raw.reposts ?? raw.metrics?.reposts),
+        quotes: toNumber(raw.quotes ?? raw.metrics?.quotes),
+        detailExpands: toNumber(raw.detailExpands ?? raw.metrics?.detailExpands),
+        profileVisits: toNumber(raw.profileVisits ?? raw.metrics?.profileVisits),
+        urlClicks: toNumber(raw.urlClicks ?? raw.metrics?.urlClicks),
+        engagements: toNumber(raw.engagements ?? raw.metrics?.engagements),
+        mediaViews: toNumber(raw.mediaViews ?? raw.metrics?.mediaViews),
+      }
+
+      const snap = {
+        id: `${platform}_${platformArticleId}_${Date.now()}_${accepted}`,
+        capturedAt,
+        source,
+        platform,
+        platformArticleId,
+        articleSlug,
+        title: String(raw.title).trim(),
+        publishedAt: raw.publishedAt || capturedAt.slice(0, 10),
+        url: raw.url || '',
+        metrics,
+      }
+      if (raw.postType) snap.postType = String(raw.postType)
+      if (raw.authorHandle) snap.authorHandle = String(raw.authorHandle)
+      if (raw.hasMedia !== undefined) snap.hasMedia = Boolean(raw.hasMedia)
+      if (raw.hasLink !== undefined) snap.hasLink = Boolean(raw.hasLink)
+      if (raw.fullText) snap.fullText = String(raw.fullText)
+      db.snapshots.push(snap)
+      accepted++
+    }
+
+    db.syncLogs.unshift({
+      id: `sync_${Date.now()}`,
       capturedAt,
-      source,
       platform,
-      platformArticleId,
-      articleSlug,
-      title: String(raw.title).trim(),
-      publishedAt: raw.publishedAt || capturedAt.slice(0, 10),
-      url: raw.url || '',
-      metrics,
-    }
-    if (raw.postType) snap.postType = String(raw.postType)
-    if (raw.authorHandle) snap.authorHandle = String(raw.authorHandle)
-    if (raw.hasMedia !== undefined) snap.hasMedia = Boolean(raw.hasMedia)
-    if (raw.hasLink !== undefined) snap.hasLink = Boolean(raw.hasLink)
-    if (raw.fullText) snap.fullText = String(raw.fullText)
-    db.snapshots.push(snap)
-    accepted++
-  }
+      source,
+      accepted,
+    })
+    db.syncLogs = db.syncLogs.slice(0, 100)
 
-  db.syncLogs.unshift({
-    id: `sync_${Date.now()}`,
-    capturedAt,
-    platform,
-    source,
-    accepted,
+    await writeLocalDb(db)
+    return { ok: true, platform, source, accepted, capturedAt }
   })
-  db.syncLogs = db.syncLogs.slice(0, 100)
-
-  await writeLocalDb(db)
-  return { ok: true, platform, source, accepted, capturedAt }
 }
 
-export async function saveLocalNote({ articleSlug, note }) {
-  const db = await readLocalDb()
-  const slug = String(articleSlug || '').trim()
-  if (!slug) throw new Error('Missing articleSlug')
-  const cleaned = String(note || '').trim().slice(0, 500)
-  if (cleaned) db.notesBySlug[slug] = cleaned
-  else delete db.notesBySlug[slug]
-  await writeLocalDb(db)
-  return { ok: true, articleSlug: slug, note: cleaned }
+export function saveLocalNote({ articleSlug, note }) {
+  return withDbLock(async () => {
+    const db = await readLocalDb()
+    const slug = String(articleSlug || '').trim()
+    if (!slug) throw new Error('Missing articleSlug')
+    const cleaned = String(note || '').trim().slice(0, 500)
+    if (cleaned) db.notesBySlug[slug] = cleaned
+    else delete db.notesBySlug[slug]
+    await writeLocalDb(db)
+    return { ok: true, articleSlug: slug, note: cleaned }
+  })
 }
 
-export async function importLocalDbBackup(rawJson) {
+export function importLocalDbBackup(rawJson) {
   if (!rawJson || typeof rawJson !== 'object' || !Array.isArray(rawJson.snapshots)) {
-    throw new Error('无效的 c7s 备份 JSON（缺少 snapshots 数组）')
+    return Promise.reject(new Error('无效的 c7s 备份 JSON（缺少 snapshots 数组）'))
   }
-  const next = {
-    ...emptyDb(),
-    ...rawJson,
-    syncLogs: Array.isArray(rawJson.syncLogs) ? rawJson.syncLogs.slice(0, 100) : [],
-    bindings: rawJson.bindings && typeof rawJson.bindings === 'object' ? rawJson.bindings : {},
-    notesBySlug: rawJson.notesBySlug && typeof rawJson.notesBySlug === 'object' ? rawJson.notesBySlug : {},
-    audienceByPlatform: rawJson.audienceByPlatform && typeof rawJson.audienceByPlatform === 'object' ? rawJson.audienceByPlatform : {},
-    revenueByPlatform: rawJson.revenueByPlatform && typeof rawJson.revenueByPlatform === 'object' ? rawJson.revenueByPlatform : {},
-    snapshots: rawJson.snapshots.map((s) => {
-      const pid = normalizePlatformArticleId(s.platform || 'wechat', s.platformArticleId)
-      const slug = (s.platform === 'wechat' && /^ext:wechat:\d+_1$/.test(String(s.articleSlug || '')))
-        ? String(s.articleSlug).slice(0, -2)
-        : s.articleSlug
-      return { ...s, platformArticleId: pid, articleSlug: slug }
-    }),
-  }
-  await writeLocalDb(next)
-  return { ok: true, snapshots: next.snapshots.length }
+  return withDbLock(async () => {
+    const next = {
+      ...emptyDb(),
+      ...rawJson,
+      syncLogs: Array.isArray(rawJson.syncLogs) ? rawJson.syncLogs.slice(0, 100) : [],
+      bindings: rawJson.bindings && typeof rawJson.bindings === 'object' ? rawJson.bindings : {},
+      notesBySlug: rawJson.notesBySlug && typeof rawJson.notesBySlug === 'object' ? rawJson.notesBySlug : {},
+      audienceByPlatform: rawJson.audienceByPlatform && typeof rawJson.audienceByPlatform === 'object' ? rawJson.audienceByPlatform : {},
+      revenueByPlatform: rawJson.revenueByPlatform && typeof rawJson.revenueByPlatform === 'object' ? rawJson.revenueByPlatform : {},
+      snapshots: rawJson.snapshots.map((s) => {
+        const pid = normalizePlatformArticleId(s.platform || 'wechat', s.platformArticleId)
+        const slug = (s.platform === 'wechat' && /^ext:wechat:\d+_1$/.test(String(s.articleSlug || '')))
+          ? String(s.articleSlug).slice(0, -2)
+          : s.articleSlug
+        return { ...s, platformArticleId: pid, articleSlug: slug }
+      }),
+    }
+    await writeLocalDb(next)
+    return { ok: true, snapshots: next.snapshots.length }
+  })
 }
 
 export async function getLocalDashboardSummary({ platform = 'wechat' } = {}) {

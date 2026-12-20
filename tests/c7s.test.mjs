@@ -685,7 +685,9 @@ describe('Shared dashboard and data sources', () => {
     execFileSync(process.execPath, [join(repoRoot, 'scripts/build-web.mjs'), '--check'])
     const ui = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
     assert.doesNotMatch(ui, /chrome\.|\bfetch\(|local-store\.js/)
-    assert.match(ui, /source\.sync\(state\.platform, \$\('#includeX'\)\.checked\)/)
+    assert.match(ui, /const syncPlatform = state\.platform/)
+    assert.match(ui, /source\.sync\(syncPlatform, includeX\)/)
+    assert.match(ui, /if \(syncPlatform === 'x' && !result\.denied\)/)
   })
 
   it('routes sync by platform and requests X access only on explicit X sync', async t => {
@@ -891,5 +893,184 @@ describe('Web dashboard consent', () => {
     assert.doesNotMatch(JSON.stringify(malformed), /private/)
     allowed = false
     assert.equal(await answerDashboard(msg, sender), null)
+  })
+})
+
+describe('Issue regressions (#5, #6, #7)', () => {
+  it('#5 preserves both platforms on concurrent ingestLocalPayload and syncs overview sequentially', async t => {
+    const { emptyDb, ingestLocalPayload, readLocalDb } = await import('../extension/local-store.js')
+    const { source } = await import('../extension/dashboard-source.js')
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, 'chrome', previous)
+      else delete globalThis.chrome
+    })
+
+    for (const order of [['wechat', 'x'], ['x', 'wechat']]) {
+      let backing = emptyDb()
+      backing.notesBySlug = { keep: 'note' }
+      backing.snapshots = [{
+        id: 'existing_1',
+        capturedAt: '2026-01-01T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '100',
+        articleSlug: 'ext:wechat:100',
+        title: 'Existing',
+        publishedAt: '2026-01-01',
+        url: '',
+        metrics: { views: 10 },
+      }]
+
+      globalThis.chrome = {
+        storage: {
+          local: {
+            get: async () => {
+              const snapshot = structuredClone(backing)
+              await new Promise(r => setTimeout(r, 15))
+              return { c7sDb: snapshot }
+            },
+            set: async obj => {
+              backing = structuredClone(obj.c7sDb)
+            },
+          },
+        },
+      }
+
+      const payloads = {
+        wechat: {
+          platform: 'wechat',
+          capturedAt: '2026-01-02T00:00:00.000Z',
+          items: [{ platformArticleId: '200', title: 'WeChat Post', views: 50 }],
+        },
+        x: {
+          platform: 'x',
+          capturedAt: '2026-01-02T00:00:00.000Z',
+          items: [{ platformArticleId: '300', title: 'X Post', views: 80 }],
+        },
+      }
+
+      const [r1, r2] = await Promise.all([
+        ingestLocalPayload(payloads[order[0]]),
+        ingestLocalPayload(payloads[order[1]]),
+      ])
+      assert.equal(r1.ok, true)
+      assert.equal(r2.ok, true)
+      assert.equal(r1.accepted, 1)
+      assert.equal(r2.accepted, 1)
+
+      const db = await readLocalDb()
+      assert.equal(db.notesBySlug.keep, 'note')
+      assert.equal(db.snapshots.length, 3)
+      assert.ok(db.snapshots.some(s => s.platform === 'wechat' && s.platformArticleId === '100'))
+      assert.ok(db.snapshots.some(s => s.platform === 'wechat' && s.platformArticleId === '200'))
+      assert.ok(db.snapshots.some(s => s.platform === 'x' && s.platformArticleId === '300'))
+      assert.equal(db.syncLogs.length, 2)
+      assert.deepEqual(new Set(db.syncLogs.map(l => l.platform)), new Set(['wechat', 'x']))
+    }
+
+    // Verify overview dual sync dispatches sequentially (SYNC_NOW finishes before SYNC_X starts)
+    const events = []
+    globalThis.chrome = {
+      permissions: { contains: async () => true },
+      runtime: {
+        sendMessage: async ({ type }) => {
+          events.push(`start:${type}`)
+          await new Promise(r => setTimeout(r, 10))
+          events.push(`end:${type}`)
+          return { ok: true }
+        },
+      },
+    }
+    const dual = await source.sync('overview', true)
+    assert.equal(dual.refresh, true)
+    assert.deepEqual(events, ['start:SYNC_NOW', 'end:SYNC_NOW', 'start:SYNC_X', 'end:SYNC_X'])
+
+    // Verify WeChat-only sync never triggers X
+    events.length = 0
+    await source.sync('overview', false)
+    assert.deepEqual(events, ['start:SYNC_NOW', 'end:SYNC_NOW'])
+  })
+
+  it('#6 handles malformed revenueByPlatform.total30d without crashing or leaking objects', async () => {
+    const { emptyDb } = await import('../extension/local-store.js')
+    const { summarizeDashboard } = await import('../extension/dashboard-summary.js')
+
+    for (const bad of [{ unexpected: 1 }, null, undefined, Number.NaN, 'invalid', []]) {
+      const db = emptyDb()
+      db.revenueByPlatform.wechat = { enabled: true, total30d: bad, exposureCount: 120 }
+      db.audienceByPlatform.wechat = { totalFollowers: 500, netGain30d: { unexpected: 2 } }
+      const summary = summarizeDashboard(db, 'wechat')
+      assert.equal(summary.kpi.totalRevenue, 0)
+      assert.equal(summary.revenue.total30d, 0)
+      assert.equal(summary.revenue.exposureCount, 120)
+      assert.equal(summary.kpi.totalFollowers, 0)
+      assert.doesNotMatch(JSON.stringify(summary), /unexpected/)
+    }
+
+    const validDb = emptyDb()
+    validDb.revenueByPlatform.wechat = { enabled: true, total30d: 12.345, exposureCount: 99 }
+    const valid = summarizeDashboard(validDb, 'wechat')
+    assert.equal(valid.kpi.totalRevenue, 12.35)
+    assert.equal(valid.revenue.total30d, 12.345)
+  })
+
+  it('#7 captures sync platform before await so mid-sync tab switch cannot fake X access', async () => {
+    const ui = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
+    const match = ui.match(/btnSyncNow\?\.addEventListener\('click', async \(\) => \{[\s\S]*?\n\}\)/)
+    assert.ok(match, 'btnSyncNow click handler must exist')
+
+    let resolveSync
+    const state = { platform: 'wechat', hasXAccess: false }
+    let xAccessGranted = false
+    const syncScope = {
+      hidden: true,
+      classList: { toggle: (cls, force) => { if (cls === 'hidden') syncScope.hidden = Boolean(force) } },
+    }
+    const includeX = { checked: false }
+    const btnSyncNow = { disabled: false, textContent: '立即同步' }
+    const t = zh => zh
+    const $ = sel => (sel === '#syncScope' ? syncScope : sel === '#includeX' ? includeX : null)
+    const source = {
+      hasXAccess: async () => xAccessGranted,
+      sync: () => new Promise(resolve => { resolveSync = resolve }),
+    }
+    const fetchDashboard = async () => {}
+    const alert = () => {}
+
+    const register = new Function('btnSyncNow', 'state', '$', 't', 'source', 'fetchDashboard', 'alert', `
+      let handler;
+      const fakeBtn = {
+        get disabled() { return btnSyncNow.disabled },
+        set disabled(v) { btnSyncNow.disabled = v },
+        get textContent() { return btnSyncNow.textContent },
+        set textContent(v) { btnSyncNow.textContent = v },
+        addEventListener: (_e, fn) => { handler = fn },
+      };
+      ${match[0].replaceAll('btnSyncNow', 'fakeBtn')}
+      return handler;
+    `)
+    const handler = register(btnSyncNow, state, $, t, source, fetchDashboard, alert)
+
+    // Case 1: Start sync on WeChat with X unauthorized, switch to X before completion, then switch to overview
+    const pendingWechat = handler()
+    state.platform = 'x'
+    resolveSync({ refresh: true })
+    await pendingWechat
+    state.platform = 'overview'
+    syncScope.classList.toggle('hidden', state.platform !== 'overview' || !state.hasXAccess)
+    assert.equal(state.hasXAccess, false)
+    assert.equal(syncScope.hidden, true)
+
+    // Case 2: Start sync on X when actually authorized, then switch to overview -> #syncScope becomes visible
+    xAccessGranted = true
+    state.platform = 'x'
+    const pendingX = handler()
+    state.platform = 'overview'
+    resolveSync({ refresh: true })
+    await pendingX
+    assert.equal(state.hasXAccess, true)
+    assert.equal(syncScope.hidden, false)
+    assert.equal(includeX.checked, false)
   })
 })

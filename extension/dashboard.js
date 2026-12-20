@@ -2469,11 +2469,16 @@ if (source.hasXAccess) {
   })
 }
 btnSyncNow?.addEventListener('click', async () => {
+  const syncPlatform = state.platform
+  const includeX = $('#includeX').checked
   btnSyncNow.disabled = true
   btnSyncNow.textContent = t('同步中…', 'Syncing…')
   try {
-    const result = await source.sync(state.platform, $('#includeX').checked)
-    if (state.platform === 'x' && !result.denied) state.hasXAccess = true
+    const result = await source.sync(syncPlatform, includeX)
+    if (syncPlatform === 'x' && !result.denied) {
+      state.hasXAccess = source.hasXAccess ? await source.hasXAccess() : true
+      $('#syncScope').classList.toggle('hidden', state.platform !== 'overview' || !state.hasXAccess)
+    }
     if (result.refresh) await fetchDashboard({ force: true })
     if (result.denied) {
       alert(t('未授予 x.com 访问权限，无法读取当前浏览器的 X 登录态。', 'Permission to access x.com was denied. Cannot read your local X session.'))

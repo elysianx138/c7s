@@ -14,10 +14,8 @@ async function send(type) {
 async function sync(platform, includeX = false) {
   if (platform === 'overview' && includeX) {
     const hasX = await chrome.permissions.contains(xAccess)
-    const [wechat, x] = await Promise.all([
-      send('SYNC_NOW'),
-      hasX ? send('SYNC_X') : { ok: false, message: '未授权，已跳过' },
-    ])
+    const wechat = await send('SYNC_NOW')
+    const x = hasX ? await send('SYNC_X') : { ok: false, message: '未授权，已跳过' }
     const describe = (name, result) => result.ok ? name + '同步成功'
       : name + '未更新：' + (result.message || '同步失败')
     const message = wechat.ok && x.ok ? '' : [describe('公众号', wechat), describe('X', x)].join('\n')
