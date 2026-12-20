@@ -1,4 +1,4 @@
-import { source } from './dashboard-source.js?v=47f9db341999'
+import { source } from './dashboard-source.js?v=ee9877495fdb'
 
 const state = {
   platform: source.initialPlatform?.() ?? (['wechat', 'wechat_note', 'wechat_channels', 'x', 'overview'].includes(localStorage.getItem('c7s-platform'))

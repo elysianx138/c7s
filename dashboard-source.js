@@ -1,4 +1,4 @@
-import { summarizeDashboard } from './dashboard-summary.js?v=47f9db341999'
+import { summarizeDashboard } from './dashboard-summary.js?v=ee9877495fdb'
 
 // Synthetic fixtures only. The clock is fixed for the lifetime of this tab.
 const now = Date.now()
