@@ -1,10 +1,12 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, statSync, writeFileSync } from 'node:fs'
 import { basename, join, resolve } from 'node:path'
 
-export const PLATFORMS = ['wechat', 'x']
+export const PLATFORMS = ['wechat', 'wechat_note', 'wechat_channels', 'x']
 
 export const PLATFORM_LABELS = {
   wechat: '微信公众号',
+  wechat_note: '微信贴图号',
+  wechat_channels: '微信视频号',
   x: '𝕏 (Twitter)',
 }
 
@@ -48,7 +50,7 @@ function diceSimilarity(a, b) {
 
 function normalizePlatformArticleId(platform, rawId) {
   const s = String(rawId || '').trim()
-  if (platform === 'wechat' && /^\d+_1$/.test(s)) {
+  if ((platform === 'wechat' || platform === 'wechat_note') && /^\d+_1$/.test(s)) {
     return s.slice(0, -2)
   }
   return s
@@ -188,11 +190,14 @@ export class AnalyticsStore {
     const localArticles = this.scanLocalArticles()
 
     if (hasAudience) {
+      const prevAud = db.audienceByPlatform[platform]
       const aud = {
         capturedAt,
         source,
         totalFollowers: toNumber(payload.audience.totalFollowers),
-        netGain30d: Number(payload.audience.netGain30d || 0),
+        netGain30d: payload.audience.netGain30d !== undefined
+          ? Number(payload.audience.netGain30d || 0)
+          : Number(prevAud?.netGain30d || 0),
         genders: Array.isArray(payload.audience.genders) ? payload.audience.genders : [],
         ages: Array.isArray(payload.audience.ages) ? payload.audience.ages : [],
         provinces: Array.isArray(payload.audience.provinces) ? payload.audience.provinces : [],
@@ -219,6 +224,70 @@ export class AnalyticsStore {
         currency: payload.revenue.currency || 'CNY',
         note: payload.revenue.note || '',
         daily: Array.isArray(payload.revenue.daily) ? payload.revenue.daily : [],
+      }
+    }
+
+    if (platform === 'wechat_note' && items.length > 0) {
+      const noteIds = new Set(
+        items.map(raw => normalizePlatformArticleId('wechat', raw?.platformArticleId)).filter(Boolean),
+      )
+      for (const normId of noteIds) {
+        const oldKey = `wechat:${normId}`
+        const oldKey1 = `wechat:${normId}_1`
+        const newKey = `wechat_note:${normId}`
+        const oldBound = db.bindings[oldKey] || db.bindings[oldKey1]
+        if (oldBound) {
+          if (!db.bindings[newKey]) {
+            db.bindings[newKey] = oldBound
+          }
+          delete db.bindings[oldKey]
+          delete db.bindings[oldKey1]
+        }
+      }
+      const noteMoves = []
+      for (const snap of db.snapshots) {
+        if (snap.platform !== 'wechat') continue
+        const normId = normalizePlatformArticleId('wechat', snap.platformArticleId)
+        if (!noteIds.has(normId)) continue
+        const oldSlug = snap.articleSlug
+        snap.platform = 'wechat_note'
+        snap.platformArticleId = normId
+        const newKey = `wechat_note:${normId}`
+        const boundSlug = db.bindings[newKey]
+        let targetSlug
+        if (boundSlug) {
+          targetSlug = boundSlug
+        }
+        else if (oldSlug === `ext:wechat:${normId}` || oldSlug === `ext:wechat:${normId}_1`) {
+          targetSlug = `ext:wechat_note:${normId}`
+        }
+        else {
+          targetSlug = oldSlug
+          if (oldSlug) {
+            db.bindings[newKey] = oldSlug
+          }
+        }
+        if (targetSlug !== oldSlug) {
+          snap.articleSlug = targetSlug
+          if (oldSlug && db.notesBySlug[oldSlug]) {
+            noteMoves.push([oldSlug, targetSlug])
+          }
+        }
+      }
+      if (noteMoves.length > 0) {
+        const stillReferenced = new Set([
+          ...db.snapshots.map(s => s.articleSlug).filter(Boolean),
+          ...Object.values(db.bindings).filter(Boolean),
+        ])
+        for (const [oldSlug, targetSlug] of noteMoves) {
+          if (!db.notesBySlug[oldSlug]) continue
+          if (!db.notesBySlug[targetSlug]) {
+            db.notesBySlug[targetSlug] = db.notesBySlug[oldSlug]
+            if (!stillReferenced.has(oldSlug)) {
+              delete db.notesBySlug[oldSlug]
+            }
+          }
+        }
       }
     }
 

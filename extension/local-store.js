@@ -107,11 +107,14 @@ export function ingestLocalPayload(payload) {
     const db = await readLocalDb()
 
     if (hasAudience) {
+      const prevAud = db.audienceByPlatform[platform]
       const aud = {
         capturedAt,
         source,
         totalFollowers: toNumber(payload.audience.totalFollowers),
-        netGain30d: Number(payload.audience.netGain30d || 0),
+        netGain30d: payload.audience.netGain30d !== undefined
+          ? Number(payload.audience.netGain30d || 0)
+          : Number(prevAud?.netGain30d || 0),
         genders: Array.isArray(payload.audience.genders) ? payload.audience.genders : [],
         ages: Array.isArray(payload.audience.ages) ? payload.audience.ages : [],
         provinces: Array.isArray(payload.audience.provinces) ? payload.audience.provinces : [],
@@ -200,6 +203,86 @@ export function ingestLocalPayload(payload) {
 
     await writeLocalDb(db)
     return { ok: true, platform, source, accepted, capturedAt }
+  })
+}
+
+export function migrateLegacyNotesToPlatform(rawIds = []) {
+  const idSet = new Set(
+    (Array.isArray(rawIds) ? rawIds : [])
+      .map(id => normalizePlatformArticleId('wechat', id))
+      .filter(Boolean),
+  )
+  if (idSet.size === 0) return Promise.resolve({ ok: true, migrated: 0 })
+  return withDbLock(async () => {
+    const db = await readLocalDb()
+    let migrated = 0
+    let changed = false
+
+    for (const normId of idSet) {
+      const oldKey = `wechat:${normId}`
+      const oldKey1 = `wechat:${normId}_1`
+      const newKey = `wechat_note:${normId}`
+      const oldBound = db.bindings[oldKey] || db.bindings[oldKey1]
+      if (oldBound) {
+        if (!db.bindings[newKey]) {
+          db.bindings[newKey] = oldBound
+        }
+        delete db.bindings[oldKey]
+        delete db.bindings[oldKey1]
+        changed = true
+      }
+    }
+
+    const noteMoves = []
+    for (const snap of db.snapshots) {
+      if (snap.platform !== 'wechat') continue
+      const normId = normalizePlatformArticleId('wechat', snap.platformArticleId)
+      if (!idSet.has(normId)) continue
+      const oldSlug = snap.articleSlug
+      snap.platform = 'wechat_note'
+      snap.platformArticleId = normId
+      const newKey = `wechat_note:${normId}`
+      const boundSlug = db.bindings[newKey]
+      let targetSlug
+      if (boundSlug) {
+        targetSlug = boundSlug
+      }
+      else if (oldSlug === `ext:wechat:${normId}` || oldSlug === `ext:wechat:${normId}_1`) {
+        targetSlug = `ext:wechat_note:${normId}`
+      }
+      else {
+        targetSlug = oldSlug
+        if (oldSlug) {
+          db.bindings[newKey] = oldSlug
+        }
+      }
+      if (targetSlug !== oldSlug) {
+        snap.articleSlug = targetSlug
+        if (oldSlug && db.notesBySlug[oldSlug]) {
+          noteMoves.push([oldSlug, targetSlug])
+        }
+      }
+      migrated++
+      changed = true
+    }
+
+    if (noteMoves.length > 0) {
+      const stillReferenced = new Set([
+        ...db.snapshots.map(s => s.articleSlug).filter(Boolean),
+        ...Object.values(db.bindings).filter(Boolean),
+      ])
+      for (const [oldSlug, targetSlug] of noteMoves) {
+        if (!db.notesBySlug[oldSlug]) continue
+        if (!db.notesBySlug[targetSlug]) {
+          db.notesBySlug[targetSlug] = db.notesBySlug[oldSlug]
+          if (!stillReferenced.has(oldSlug)) {
+            delete db.notesBySlug[oldSlug]
+          }
+        }
+      }
+    }
+    if (changed) await writeLocalDb(db)
+    return { ok: true, migrated }
   })
 }
 

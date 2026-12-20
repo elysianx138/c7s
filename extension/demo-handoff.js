@@ -11,7 +11,7 @@ export function dashboardOrigin(raw) {
 
 export function demoPlatform(raw) {
   if (!dashboardOrigin(raw)) return null
-  return /^#c7s-sync-(wechat|x|overview|view)-[0-9]+$/.exec(new URL(raw).hash)?.[1] ?? null
+  return /^#c7s-sync-(wechat|wechat_note|wechat_channels|x|overview|view)-[0-9]+$/.exec(new URL(raw).hash)?.[1] ?? null
 }
 
 // Imported backups can include extra fields. Never forward their nested objects.
@@ -68,7 +68,7 @@ export async function answerDashboard(message, sender) {
   if (sender.id || sender.frameId !== 0 || !sender.tab || message?.type !== 'C7S_VIEW') return null
   const origin = dashboardOrigin(sender.url)
   if (!origin || sender.origin !== origin || dashboardOrigin(sender.tab.url) !== origin) return null
-  if (!['wechat', 'x'].includes(message.platform)) return null
+  if (!['wechat', 'wechat_note', 'wechat_channels', 'x'].includes(message.platform)) return null
   const key = 'c7sView:' + origin
   if ((await chrome.storage.local.get(key))[key] !== true) return null
   const view = await getLocalDashboardSummary({ platform: message.platform })

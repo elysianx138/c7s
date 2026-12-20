@@ -76,6 +76,7 @@ describe('1. Syntax, JSON & Zero-Dependency Parity', () => {
       'server/store.mjs',
       'scripts/start-local.mjs',
       'extension/local-store.js',
+      'extension/channels-adapter.js',
       'extension/x-adapter.js',
       'extension/background.js',
       'extension/dashboard.js',
@@ -1191,6 +1192,385 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.doesNotMatch(ds, /saveLocalNote|importLocalDbBackup/)
   })
 
+  it('keeps wechat_note isolated from wechat articles and shares demographics without double counting', async () => {
+    const { emptyDb } = await import('../extension/local-store.js')
+    const { PLATFORM_LABELS, summarizeDashboard } = await import('../extension/dashboard-summary.js')
+    assert.equal(PLATFORM_LABELS.wechat_note, '微信贴图号')
+
+    const db = emptyDb()
+    db.audienceByPlatform.wechat = { totalFollowers: 1200, netGain30d: 85, genders: [{ label: '男', value: 60 }] }
+    db.revenueByPlatform.wechat = { enabled: true, total30d: 99.5, daily: [] }
+    db.snapshots = [
+      {
+        id: 'wx_1',
+        capturedAt: '2026-12-20T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '101',
+        articleSlug: 'ext:wechat:101',
+        title: '长文',
+        publishedAt: '2026-12-19',
+        url: '',
+        metrics: { views: 500, likes: 20, completionRate: 0.6 },
+      },
+      {
+        id: 'note_1',
+        capturedAt: '2026-12-20T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat_note',
+        platformArticleId: '202',
+        articleSlug: 'ext:wechat_note:202',
+        title: '贴图',
+        publishedAt: '2026-12-20',
+        url: '',
+        metrics: { views: 300, likes: 40, comments: 5, shares: 10 },
+      },
+    ]
+
+    const wx = summarizeDashboard(db, 'wechat')
+    const note = summarizeDashboard(db, 'wechat_note')
+    assert.equal(wx.kpi.articleCount, 1)
+    assert.equal(wx.kpi.totalViews, 500)
+    assert.equal(wx.kpi.totalRevenue, 99.5)
+    assert.equal(note.kpi.articleCount, 1)
+    assert.equal(note.kpi.totalViews, 300)
+    assert.equal(note.kpi.totalInteractions, 55)
+    assert.equal(note.kpi.totalRevenue, 0)
+    assert.equal(note.kpi.totalFollowers, 0)
+    assert.equal(note.revenue, null)
+    assert.equal(note.audience.sharedWith, 'wechat')
+    assert.equal(note.audience.totalFollowers, 1200)
+
+    const bg = readFileSync(join(extensionDir, 'background.js'), 'utf8')
+    assert.match(bg, /type=101_1_102_103/)
+    assert.match(bg, /platform:\s*'wechat_note'/)
+    assert.match(bg, /Number\(i\.itemShowType\) === 8/)
+
+    const html = readFileSync(join(extensionDir, 'dashboard.html'), 'utf8')
+    assert.match(html, /id="wechatSubTabs"/)
+    assert.match(html, /data-subplatform="wechat_note"/)
+    assert.match(html, /data-subplatform="wechat_channels"/)
+  })
+
+  it('parses WeChat Channels posts/audience and keeps optional host permission', async () => {
+    const { parseChannelsPostList, parseChannelsAudience } = await import('../extension/channels-adapter.js')
+    const { PLATFORM_LABELS, summarizeDashboard } = await import('../extension/dashboard-summary.js')
+    const { emptyDb } = await import('../extension/local-store.js')
+
+    assert.equal(PLATFORM_LABELS.wechat_channels, '微信视频号')
+    const items = parseChannelsPostList({
+      errCode: 0,
+      data: {
+        list: [{
+          objectId: '1488001122',
+          createTime: 1793404800,
+          readCount: 1200,
+          likeCount: 35,
+          commentCount: 6,
+          forwardCount: 18,
+          favCount: 22,
+          desc: {
+            shortTitle: [{ shortTitle: '一条实测视频' }],
+            description: '详细描述文本',
+            media: [{ videoPlayLen: 42 }],
+          },
+        }],
+      },
+    })
+    assert.equal(items.length, 1)
+    assert.equal(items[0].platformArticleId, '1488001122')
+    assert.equal(items[0].title, '一条实测视频')
+    assert.equal(items[0].views, 1200)
+    assert.equal(items[0].likes, 35)
+    assert.equal(items[0].shares, 18)
+    assert.equal(items[0].bookmarks, 22)
+    assert.equal(items[0].postType, 'video')
+
+    const audience = parseChannelsAudience(
+      { errCode: 0, data: { fansNum: '86' } },
+      { errCode: 0, data: { netAdd: [2, -1, 5] } },
+    )
+    assert.equal(audience.totalFollowers, 86)
+    assert.equal(audience.netGain30d, 6)
+
+    const db = emptyDb()
+    db.audienceByPlatform.wechat_channels = audience
+    db.snapshots = [{
+      id: 'ch_1',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      source: 'extension',
+      platform: 'wechat_channels',
+      platformArticleId: items[0].platformArticleId,
+      articleSlug: `ext:wechat_channels:${items[0].platformArticleId}`,
+      title: items[0].title,
+      publishedAt: items[0].publishedAt,
+      url: '',
+      metrics: items[0],
+    }]
+    const summary = summarizeDashboard(db, 'wechat_channels')
+    assert.equal(summary.kpi.articleCount, 1)
+    assert.equal(summary.kpi.totalViews, 1200)
+    assert.equal(summary.audience.totalFollowers, 86)
+
+    const manifest = JSON.parse(readFileSync(join(extensionDir, 'manifest.json'), 'utf8'))
+    assert.ok(!manifest.host_permissions.includes('https://channels.weixin.qq.com/*'))
+    assert.ok(manifest.optional_host_permissions.includes('https://channels.weixin.qq.com/*'))
+  })
+
+  it('#10-#13 fixes web allowlist, legacy note migration, channels pagination, and audience preservation', async t => {
+    const { answerDashboard, demoPlatform } = await import('../extension/demo-handoff.js')
+    const { emptyDb, migrateLegacyNotesToPlatform, readLocalDb, ingestLocalPayload } = await import('../extension/local-store.js')
+    const { parseChannelsAudience, syncChannels } = await import('../extension/channels-adapter.js')
+
+    const prevChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    const prevFetch = globalThis.fetch
+    t.after(() => {
+      if (prevChrome) Object.defineProperty(globalThis, 'chrome', prevChrome)
+      else delete globalThis.chrome
+      globalThis.fetch = prevFetch
+    })
+
+    // #10: demoPlatform and answerDashboard accept wechat_note and wechat_channels
+    assert.equal(demoPlatform('https://eidooc.com/c7s/#c7s-sync-wechat_note-123'), 'wechat_note')
+    assert.equal(demoPlatform('https://eidooc.com/c7s/#c7s-sync-wechat_channels-456'), 'wechat_channels')
+    const origin = 'https://eidooc.com'
+    const url = origin + '/c7s/'
+    const sender = { origin, url, frameId: 0, tab: { url } }
+    let backing = emptyDb()
+    backing.snapshots = [
+      { id: 'n1', capturedAt: '2026-12-20T00:00:00.000Z', source: 'extension', platform: 'wechat', platformArticleId: '888', articleSlug: 'ext:wechat:888', title: 'Old Note', publishedAt: '2026-12-19', url: '', metrics: { views: 30 } },
+      { id: 'c1', capturedAt: '2026-12-20T00:00:00.000Z', source: 'extension', platform: 'wechat_channels', platformArticleId: '999', articleSlug: 'ext:wechat_channels:999', title: 'Video 1', publishedAt: '2026-12-19', url: '', metrics: { views: 100 } },
+    ]
+    backing.notesBySlug = { 'ext:wechat:888': 'my note' }
+    backing.audienceByPlatform.wechat_channels = { totalFollowers: 50, netGain30d: 4, genders: [], ages: [], provinces: [] }
+
+    globalThis.chrome = {
+      storage: {
+        local: {
+          get: async key => {
+            if (typeof key === 'string' && key.startsWith('c7sView:')) return { [key]: true }
+            return { c7sDb: structuredClone(backing) }
+          },
+          set: async obj => {
+            if (obj.c7sDb) backing = structuredClone(obj.c7sDb)
+          },
+        },
+      },
+      runtime: { sendMessage: async () => ({ ok: true }) },
+    }
+
+    // #11: migrating legacy note rewrites platform, slug, and note key idempotently
+    const mig = await migrateLegacyNotesToPlatform(['888'])
+    assert.equal(mig.migrated, 1)
+    const afterMig = await readLocalDb()
+    assert.equal(afterMig.snapshots.find(s => s.platformArticleId === '888').platform, 'wechat_note')
+    assert.equal(afterMig.snapshots.find(s => s.platformArticleId === '888').articleSlug, 'ext:wechat_note:888')
+    assert.equal(afterMig.notesBySlug['ext:wechat_note:888'], 'my note')
+    assert.equal(afterMig.notesBySlug['ext:wechat:888'], undefined)
+    assert.equal((await migrateLegacyNotesToPlatform(['888'])).migrated, 0)
+
+    // #10: answerDashboard returns summaries for both wechat_note and wechat_channels
+    const noteView = await answerDashboard({ type: 'C7S_VIEW', platform: 'wechat_note' }, sender)
+    const chView = await answerDashboard({ type: 'C7S_VIEW', platform: 'wechat_channels' }, sender)
+    assert.equal(noteView.platform, 'wechat_note')
+    assert.equal(noteView.kpi.totalViews, 30)
+    assert.equal(chView.platform, 'wechat_channels')
+    assert.equal(chView.kpi.totalViews, 100)
+
+    // #13: failed audience endpoints return null and preserve prior followers
+    assert.equal(parseChannelsAudience(null, null), null)
+    assert.equal(parseChannelsAudience({ errCode: -1 }, { errCode: 0, data: { netAdd: [5] } }), null)
+
+    // #12 + #13: syncChannels paginates, reports truncation, and preserves prior followers on audience error
+    const pages = []
+    globalThis.fetch = async (reqUrl, opts) => {
+      const body = JSON.parse(opts?.body || '{}')
+      if (reqUrl.includes('/post/post_list')) {
+        pages.push(body.currentPage)
+        return Response.json({
+          errCode: 0,
+          data: {
+            totalCount: 5,
+            list: [
+              { objectId: `v_${body.currentPage}_a`, createTime: 1793404800, readCount: 10, desc: { description: 'A' } },
+              { objectId: `v_${body.currentPage}_b`, createTime: 1793404800, readCount: 20, desc: { description: 'B' } },
+            ],
+          },
+        })
+      }
+      throw new Error('stats offline')
+    }
+    const syncRes = await syncChannels('extension', { pageSize: 2, maxPages: 2 })
+    assert.equal(syncRes.ok, true)
+    assert.deepEqual(pages, [1, 2])
+    assert.equal(syncRes.accepted, 4)
+    assert.equal(syncRes.truncated, true)
+    assert.equal(syncRes.audienceUpdated, false)
+    assert.match(syncRes.message, /保留上次记录/)
+    assert.match(syncRes.message, /4\/5/)
+
+    const finalDb = await readLocalDb()
+    assert.equal(finalDb.audienceByPlatform.wechat_channels.totalFollowers, 50)
+    assert.equal(finalDb.audienceByPlatform.wechat_channels.netGain30d, 4)
+
+    // Partial audience update keeps prior netGain30d when trend fails
+    await ingestLocalPayload({
+      platform: 'wechat_channels',
+      capturedAt: '2026-12-20T01:00:00.000Z',
+      items: [],
+      audience: parseChannelsAudience({ errCode: 0, data: { fansNum: '62' } }, null),
+    })
+    const partialDb = await readLocalDb()
+    assert.equal(partialDb.audienceByPlatform.wechat_channels.totalFollowers, 62)
+    assert.equal(partialDb.audienceByPlatform.wechat_channels.netGain30d, 4)
+
+    // #10: connect.js names include wechat_note and wechat_channels
+    const connectSrc = readFileSync(join(extensionDir, 'connect.js'), 'utf8')
+    assert.match(connectSrc, /wechat_note:\s*'贴图号'/)
+    assert.match(connectSrc, /wechat_channels:\s*'视频号'/)
+  })
+
+  it('#16-#18 supports mirror platforms + legacy migration, surfaces partial sync messages, and validates fansNum', async t => {
+    const { parseChannelsAudience } = await import('../extension/channels-adapter.js')
+    const { source } = await import('../extension/dashboard-source.js')
+
+    // #18: missing/null/empty/object/invalid fansNum return null, while valid 0 and '0' are accepted
+    for (const bad of [undefined, null, '', '   ', {}, [], 'NaN', -1]) {
+      assert.equal(parseChannelsAudience({ errCode: 0, data: { fansNum: bad } }, null), null)
+    }
+    assert.equal(parseChannelsAudience({ errCode: 0, data: {} }, null), null)
+    assert.equal(parseChannelsAudience({ errCode: 0, data: { fansNum: 0 } }, null).totalFollowers, 0)
+    assert.equal(parseChannelsAudience({ errCode: 0, data: { fansNum: '0' } }, null).totalFollowers, 0)
+
+    // #16: AnalyticsStore accepts wechat_note & wechat_channels and migrates legacy wechat note snapshots
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-mirror-'))
+    t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+    const store = new AnalyticsStore({ articlesDir: tmpDir, dataFile: join(tmpDir, 'metrics.json') })
+    store.ingest({
+      platform: 'wechat',
+      capturedAt: '2026-12-19T00:00:00.000Z',
+      items: [{ platformArticleId: '777', title: 'Legacy Note', views: 25 }],
+    })
+    store.saveNote({ articleSlug: 'ext:wechat:777', note: 'mirror note' })
+    store.ingest({
+      platform: 'wechat_note',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      items: [{ platformArticleId: '777', title: 'Legacy Note', views: 40 }],
+    })
+    store.ingest({
+      platform: 'wechat_channels',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      items: [{ platformArticleId: 'ch_1', title: 'Mirror Video', views: 120 }],
+      audience: { totalFollowers: 15, netGain30d: 3 },
+    })
+    const db = store.readDb()
+    assert.equal(db.snapshots.filter(s => s.platform === 'wechat' && s.platformArticleId === '777').length, 0)
+    assert.equal(db.snapshots.filter(s => s.platform === 'wechat_note' && s.platformArticleId === '777').length, 2)
+    assert.equal(db.notesBySlug['ext:wechat_note:777'], 'mirror note')
+    assert.equal(db.snapshots.filter(s => s.platform === 'wechat_channels').length, 1)
+
+    // #17: dashboard-source preserves partial/truncation warning messages when result.ok is true
+    const prevChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    t.after(() => {
+      if (prevChrome) Object.defineProperty(globalThis, 'chrome', prevChrome)
+      else delete globalThis.chrome
+    })
+    globalThis.chrome = {
+      permissions: { contains: async () => true },
+      runtime: {
+        sendMessage: async () => ({ ok: true, truncated: true, message: '仅同步前 20 条，粉丝数据未更新' }),
+      },
+    }
+    const partial = await source.sync('wechat_channels')
+    assert.equal(partial.refresh, true)
+    assert.equal(partial.message, '仅同步前 20 条，粉丝数据未更新')
+
+    globalThis.chrome.runtime.sendMessage = async () => ({ ok: true, truncated: false, audienceUpdated: true, message: 'ok' })
+    const clean = await source.sync('wechat_channels')
+    assert.equal(clean.refresh, true)
+    assert.equal(clean.message, '')
+  })
+
+  it('#19-#20 MCP supports note/channels platforms and syncChannels flags truncated on page 2 failure', async t => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-mcp-platforms-'))
+    t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+    const dataFile = join(tmpDir, 'metrics.json')
+    const store = new AnalyticsStore({ articlesDir: tmpDir, dataFile })
+    store.ingest({
+      platform: 'wechat_channels',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      items: [{ platformArticleId: 'v1', title: 'Channel Video', views: 555 }],
+      audience: { totalFollowers: 21, netGain30d: 3 },
+    })
+    store.ingest({
+      platform: 'wechat_note',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      items: [{ platformArticleId: 'n1', title: 'Image Note', views: 333 }],
+    })
+
+    // #19: real MCP subprocess returns wechat_channels & wechat_note separately and exposes full platform enum
+    const { code, stdout } = await runMcpRequests(dataFile, tmpDir, [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_account_overview', arguments: { platform: 'wechat_channels' } } },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'list_articles', arguments: { platform: 'wechat_note' } } },
+    ])
+    assert.equal(code, 0)
+    const lines = stdout.trim().split('\n').map(l => JSON.parse(l))
+    const listTool = lines.find(l => l.id === 2).result.tools.find(tool => tool.name === 'get_account_overview')
+    assert.deepEqual(listTool.inputSchema.properties.platform.enum, ['wechat', 'wechat_note', 'wechat_channels', 'x'])
+    const chOverview = JSON.parse(lines.find(l => l.id === 3).result.content[0].text)
+    assert.equal(chOverview.platform, 'wechat_channels')
+    assert.equal(chOverview.scopedArticleMetrics.totalViews, 555)
+    const noteList = JSON.parse(lines.find(l => l.id === 4).result.content[0].text)
+    assert.equal(noteList.platform, 'wechat_note')
+    assert.equal(noteList.articles[0].title, 'Image Note')
+
+    // #20: full page 1 with no totalCount and failing page 2 must flag truncated: true
+    const { syncChannels } = await import('../extension/channels-adapter.js')
+    const { emptyDb } = await import('../extension/local-store.js')
+    const prevChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    const prevFetch = globalThis.fetch
+    t.after(() => {
+      if (prevChrome) Object.defineProperty(globalThis, 'chrome', prevChrome)
+      else delete globalThis.chrome
+      globalThis.fetch = prevFetch
+    })
+    let backing = emptyDb()
+    globalThis.chrome = {
+      storage: {
+        local: {
+          get: async () => ({ c7sDb: structuredClone(backing) }),
+          set: async obj => { if (obj.c7sDb) backing = structuredClone(obj.c7sDb) },
+        },
+      },
+      runtime: { sendMessage: async () => ({ ok: true }) },
+    }
+    globalThis.fetch = async (reqUrl, opts) => {
+      const body = JSON.parse(opts?.body || '{}')
+      if (reqUrl.includes('/post/post_list')) {
+        if (body.currentPage === 1) {
+          return Response.json({
+            errCode: 0,
+            data: {
+              list: [
+                { objectId: 'p1a', createTime: 1793404800, readCount: 10, desc: { description: 'A' } },
+                { objectId: 'p1b', createTime: 1793404800, readCount: 20, desc: { description: 'B' } },
+              ],
+            },
+          })
+        }
+        return Response.json({ errCode: -1, errMsg: 'page 2 failed' })
+      }
+      return Response.json({ errCode: 0, data: { fansNum: '10' } })
+    }
+    const res = await syncChannels('extension', { pageSize: 2, maxPages: 5 })
+    assert.equal(res.ok, true)
+    assert.equal(res.accepted, 2)
+    assert.equal(res.truncated, true)
+    assert.match(res.message, /仍有更早视频未拉取/)
+  })
+
   it('#15 popup opens web dashboard on fresh install and after revoke while keeping offline backup', async () => {
     const popupHtml = readFileSync(join(extensionDir, 'popup.html'), 'utf8')
     const popupJs = readFileSync(join(extensionDir, 'popup.js'), 'utf8')
@@ -1217,5 +1597,415 @@ describe('Issue regressions (#5, #6, #7)', () => {
     const readmeZh = readFileSync(join(repoRoot, 'README_ZH.md'), 'utf8')
     assert.match(readmeZh, /打开网页看板/)
     assert.match(readmeZh, /本地备注与备份/)
+  })
+
+  it('#22-#23 thins chart x-axis labels + matches Channels empty copy, and rejects invalid MCP platform', async t => {
+    // #23: real MCP subprocess validates omitted, 4 valid platforms, and invalid explicit platforms across all 6 tools
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-mcp-invalid-platform-'))
+    t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+    const dataFile = join(tmpDir, 'metrics.json')
+    const validPlatforms = ['wechat', 'wechat_note', 'wechat_channels', 'x']
+    const platformTools = [
+      'get_account_overview',
+      'list_articles',
+      'get_quadrant_breakdown',
+      'get_recent_movers',
+      'compare_groups',
+      'get_article_detail',
+    ]
+    const invalidValues = ['wechat_channel', '', null]
+
+    let nextId = 1
+    const requests = [
+      { jsonrpc: '2.0', id: nextId++, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } },
+    ]
+    const omittedId = nextId++
+    requests.push({ jsonrpc: '2.0', id: omittedId, method: 'tools/call', params: { name: 'get_account_overview', arguments: {} } })
+    const validIds = validPlatforms.map((platform) => {
+      const id = nextId++
+      requests.push({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'get_account_overview', arguments: { platform } } })
+      return { id, platform }
+    })
+    const invalidIds = []
+    for (const tool of platformTools) {
+      for (const bad of invalidValues) {
+        const id = nextId++
+        const extra = tool === 'compare_groups'
+          ? { groupAKeywords: ['a'], groupBKeywords: ['b'] }
+          : (tool === 'get_article_detail' ? { query: 'x' } : {})
+        requests.push({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: tool, arguments: { ...extra, platform: bad } } })
+        invalidIds.push({ id, tool, bad })
+      }
+    }
+
+    const { code, stdout } = await runMcpRequests(dataFile, tmpDir, requests)
+    assert.equal(code, 0)
+    const byId = new Map(stdout.trim().split('\n').map(l => JSON.parse(l)).map(msg => [msg.id, msg]))
+
+    const omitted = byId.get(omittedId)
+    assert.equal(omitted.error, undefined)
+    assert.equal(JSON.parse(omitted.result.content[0].text).platform, 'wechat')
+
+    for (const { id, platform } of validIds) {
+      const res = byId.get(id)
+      assert.equal(res.error, undefined, `expected ${platform} to succeed`)
+      assert.equal(JSON.parse(res.result.content[0].text).platform, platform)
+    }
+
+    for (const { id, tool, bad } of invalidIds) {
+      const res = byId.get(id)
+      assert.equal(res.result, undefined, `expected ${tool}(platform=${JSON.stringify(bad)}) to have no result`)
+      assert.ok(res.error, `expected ${tool}(platform=${JSON.stringify(bad)}) to return an error`)
+      assert.match(res.error.message, /Invalid platform/)
+    }
+
+    // #22: SVG x-axis thinning avoids collisions on 7/14/30-day series and Channels empty copy matches checkbox
+    const ui = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
+    assert.match(ui, /const step = Math\.max\(1, Math\.ceil\(daily\.length \/ 7\)\)/)
+    assert.match(ui, /const step = Math\.max\(1, Math\.ceil\(series\.length \/ 7\)\)/)
+    assert.match(ui, /没有匹配的视频（可切换时间范围或取消勾选「隐藏 0 播放」）/)
+
+    for (const len of [7, 14, 30]) {
+      const step = Math.max(1, Math.ceil(len / 7))
+      const shown = []
+      for (let i = 0; i < len; i++) {
+        const isLast = i === len - 1
+        if (!isLast && (i % step !== 0 || (len - 1 - i) < step)) continue
+        shown.push(i)
+      }
+      assert.ok(shown.length <= 8, `len=${len} rendered too many labels: ${shown.length}`)
+      assert.equal(shown[shown.length - 1], len - 1)
+      if (shown.length >= 2) {
+        assert.ok(shown[shown.length - 1] - shown[shown.length - 2] >= step, `len=${len} last two labels collide`)
+      }
+    }
+  })
+
+  it('#38 migrates legacy wechat bindings to wechat_note and avoids splitting snapshots in both stores', async t => {
+    const {
+      emptyDb,
+      getLocalDashboardSummary,
+      ingestLocalPayload,
+      migrateLegacyNotesToPlatform,
+      readLocalDb,
+    } = await import('../extension/local-store.js')
+
+    const prevChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    t.after(() => {
+      if (prevChrome) Object.defineProperty(globalThis, 'chrome', prevChrome)
+      else delete globalThis.chrome
+    })
+
+    // --- Extension local-store.js ---
+    let backing = emptyDb()
+    backing.bindings = {
+      'wechat:123': 'custom-note-slug',
+      'wechat:456': 'old-slug',
+      'wechat_note:456': 'new-slug',
+    }
+    backing.notesBySlug = {
+      'custom-note-slug': 'keep me',
+      'old-slug': 'conflict note',
+    }
+    backing.snapshots = [
+      {
+        id: 'wx_123',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '123',
+        articleSlug: 'custom-note-slug',
+        title: 'Bound Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 20 },
+      },
+      {
+        id: 'wx_456',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '456',
+        articleSlug: 'old-slug',
+        title: 'Conflict Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 30 },
+      },
+    ]
+
+    globalThis.chrome = {
+      storage: {
+        local: {
+          get: async () => ({ c7sDb: structuredClone(backing) }),
+          set: async obj => {
+            if (obj.c7sDb) backing = structuredClone(obj.c7sDb)
+          },
+        },
+      },
+    }
+
+    const mig1 = await migrateLegacyNotesToPlatform(['123', '456'])
+    assert.equal(mig1.migrated, 2)
+    await ingestLocalPayload({
+      platform: 'wechat_note',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      items: [
+        { platformArticleId: '123', title: 'Bound Note', views: 55 },
+        { platformArticleId: '456', title: 'Conflict Note', views: 75 },
+      ],
+    })
+
+    const extDb = await readLocalDb()
+    assert.equal(extDb.bindings['wechat:123'], undefined)
+    assert.equal(extDb.bindings['wechat_note:123'], 'custom-note-slug')
+    assert.equal(extDb.bindings['wechat:456'], undefined)
+    assert.equal(extDb.bindings['wechat_note:456'], 'new-slug')
+    assert.equal(extDb.notesBySlug['custom-note-slug'], 'keep me')
+    assert.equal(extDb.notesBySlug['new-slug'], 'conflict note')
+    assert.equal(extDb.notesBySlug['old-slug'], undefined)
+    assert.ok(extDb.snapshots.filter(s => s.platformArticleId === '123').every(s => s.platform === 'wechat_note' && s.articleSlug === 'custom-note-slug'))
+    assert.ok(extDb.snapshots.filter(s => s.platformArticleId === '456').every(s => s.platform === 'wechat_note' && s.articleSlug === 'new-slug'))
+
+    const extNoteSummary = await getLocalDashboardSummary({ platform: 'wechat_note' })
+    assert.equal(extNoteSummary.kpi.articleCount, 2)
+    assert.equal(extNoteSummary.articles.find(a => a.slug === 'custom-note-slug').totals.views, 55)
+    assert.equal(extNoteSummary.articles.find(a => a.slug === 'custom-note-slug').note, 'keep me')
+    assert.equal(extNoteSummary.articles.find(a => a.slug === 'new-slug').totals.views, 75)
+    assert.equal(extNoteSummary.articles.find(a => a.slug === 'new-slug').note, 'conflict note')
+
+    // Idempotency: repeated migration and sync do not split or lose notes
+    const mig2 = await migrateLegacyNotesToPlatform(['123', '456'])
+    assert.equal(mig2.migrated, 0)
+    await ingestLocalPayload({
+      platform: 'wechat_note',
+      capturedAt: '2026-12-21T00:00:00.000Z',
+      items: [{ platformArticleId: '123', title: 'Bound Note', views: 90 }],
+    })
+    const extSummary2 = await getLocalDashboardSummary({ platform: 'wechat_note' })
+    assert.equal(extSummary2.kpi.articleCount, 2)
+    assert.equal(extSummary2.articles.find(a => a.slug === 'custom-note-slug').totals.views, 90)
+    assert.equal(extSummary2.articles.find(a => a.slug === 'custom-note-slug').note, 'keep me')
+
+    // --- Mirror server/store.mjs ---
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-issue-38-'))
+    t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+    const store = new AnalyticsStore({ articlesDir: tmpDir, dataFile: join(tmpDir, 'metrics.json') })
+    const initial = store.readDb()
+    initial.bindings = {
+      'wechat:123': 'custom-note-slug',
+      'wechat:456': 'old-slug',
+      'wechat_note:456': 'new-slug',
+    }
+    initial.notesBySlug = {
+      'custom-note-slug': 'keep me',
+      'old-slug': 'conflict note',
+    }
+    initial.snapshots = [
+      {
+        id: 'wx_123',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '123',
+        articleSlug: 'custom-note-slug',
+        title: 'Bound Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 20 },
+      },
+      {
+        id: 'wx_456',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '456',
+        articleSlug: 'old-slug',
+        title: 'Conflict Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 30 },
+      },
+    ]
+    store.writeDb(initial)
+
+    store.ingest({
+      platform: 'wechat_note',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      items: [
+        { platformArticleId: '123', title: 'Bound Note', views: 55 },
+        { platformArticleId: '456', title: 'Conflict Note', views: 75 },
+      ],
+    })
+    store.ingest({
+      platform: 'wechat_note',
+      capturedAt: '2026-12-21T00:00:00.000Z',
+      items: [{ platformArticleId: '123', title: 'Bound Note', views: 90 }],
+    })
+
+    const mirrorDb = store.readDb()
+    assert.equal(mirrorDb.bindings['wechat:123'], undefined)
+    assert.equal(mirrorDb.bindings['wechat_note:123'], 'custom-note-slug')
+    assert.equal(mirrorDb.bindings['wechat:456'], undefined)
+    assert.equal(mirrorDb.bindings['wechat_note:456'], 'new-slug')
+    assert.equal(mirrorDb.notesBySlug['custom-note-slug'], 'keep me')
+    assert.equal(mirrorDb.notesBySlug['new-slug'], 'conflict note')
+    assert.equal(mirrorDb.notesBySlug['old-slug'], undefined)
+    assert.ok(mirrorDb.snapshots.filter(s => s.platformArticleId === '123').every(s => s.platform === 'wechat_note' && s.articleSlug === 'custom-note-slug'))
+    assert.ok(mirrorDb.snapshots.filter(s => s.platformArticleId === '456').every(s => s.platform === 'wechat_note' && s.articleSlug === 'new-slug'))
+
+    const mirrorSummary = store.getDashboardSummary({ platform: 'wechat_note' })
+    assert.equal(mirrorSummary.kpi.articleCount, 2)
+    assert.equal(mirrorSummary.articles.find(a => a.slug === 'custom-note-slug').totals.views, 90)
+    assert.equal(mirrorSummary.articles.find(a => a.slug === 'custom-note-slug').note, 'keep me')
+    assert.equal(mirrorSummary.articles.find(a => a.slug === 'new-slug').totals.views, 75)
+    assert.equal(mirrorSummary.articles.find(a => a.slug === 'new-slug').note, 'conflict note')
+  })
+
+  it('#39 keeps old slug note when shared by another snapshot/binding and preserves both notes on conflict', async t => {
+    const {
+      emptyDb,
+      migrateLegacyNotesToPlatform,
+      readLocalDb,
+    } = await import('../extension/local-store.js')
+
+    const prevChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    t.after(() => {
+      if (prevChrome) Object.defineProperty(globalThis, 'chrome', prevChrome)
+      else delete globalThis.chrome
+    })
+
+    // --- Extension local-store.js ---
+    let backing = emptyDb()
+    backing.bindings = {
+      'wechat:900': 'shared-article',
+      'wechat_note:123': 'other-note',
+      'wechat_note:789': 'conflict-target',
+    }
+    backing.notesBySlug = {
+      'shared-article': 'shared note',
+      'conflict-source': 'source note',
+      'conflict-target': 'target note',
+    }
+    backing.snapshots = [
+      {
+        id: 'wx_long',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '900',
+        articleSlug: 'shared-article',
+        title: 'Long Article',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 200 },
+      },
+      {
+        id: 'wx_note_shared',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '123',
+        articleSlug: 'shared-article',
+        title: 'Shared Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 50 },
+      },
+      {
+        id: 'wx_note_conflict',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '789',
+        articleSlug: 'conflict-source',
+        title: 'Conflict Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 60 },
+      },
+    ]
+
+    globalThis.chrome = {
+      storage: {
+        local: {
+          get: async () => ({ c7sDb: structuredClone(backing) }),
+          set: async obj => {
+            if (obj.c7sDb) backing = structuredClone(obj.c7sDb)
+          },
+        },
+      },
+    }
+
+    await migrateLegacyNotesToPlatform(['123', '789'])
+    const extDb = await readLocalDb()
+    assert.equal(extDb.notesBySlug['shared-article'], 'shared note')
+    assert.equal(extDb.notesBySlug['other-note'], 'shared note')
+    assert.equal(extDb.notesBySlug['conflict-source'], 'source note')
+    assert.equal(extDb.notesBySlug['conflict-target'], 'target note')
+
+    // --- Mirror server/store.mjs ---
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-issue-39-'))
+    t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+    const store = new AnalyticsStore({ articlesDir: tmpDir, dataFile: join(tmpDir, 'metrics.json') })
+    const initial = store.readDb()
+    initial.bindings = structuredClone(backing.bindings)
+    initial.notesBySlug = {
+      'shared-article': 'shared note',
+      'conflict-source': 'source note',
+      'conflict-target': 'target note',
+    }
+    initial.snapshots = [
+      {
+        id: 'wx_long',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '900',
+        articleSlug: 'shared-article',
+        title: 'Long Article',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 200 },
+      },
+      {
+        id: 'wx_note_shared',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '123',
+        articleSlug: 'shared-article',
+        title: 'Shared Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 50 },
+      },
+      {
+        id: 'wx_note_conflict',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '789',
+        articleSlug: 'conflict-source',
+        title: 'Conflict Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 60 },
+      },
+    ]
+    store.writeDb(initial)
+    store.ingest({
+      platform: 'wechat_note',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      items: [
+        { platformArticleId: '123', title: 'Shared Note', views: 80 },
+        { platformArticleId: '789', title: 'Conflict Note', views: 90 },
+      ],
+    })
+    const mirrorDb = store.readDb()
+    assert.equal(mirrorDb.notesBySlug['shared-article'], 'shared note')
+    assert.equal(mirrorDb.notesBySlug['other-note'], 'shared note')
+    assert.equal(mirrorDb.notesBySlug['conflict-source'], 'source note')
+    assert.equal(mirrorDb.notesBySlug['conflict-target'], 'target note')
   })
 })

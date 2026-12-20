@@ -5,8 +5,8 @@ import { join, resolve } from 'node:path'
 export const ALLOWED_PERMISSIONS = ['storage', 'unlimitedStorage', 'alarms', 'tabs']
 export const ALLOWED_OPTIONAL_PERMISSIONS = ['cookies']
 export const ALLOWED_HOST_PERMISSIONS = ['https://mp.weixin.qq.com/*', 'http://127.0.0.1:8810/*']
-export const ALLOWED_OPTIONAL_HOST_PERMISSIONS = ['https://x.com/*']
-export const ALLOWED_EXTENSION_HOSTS = new Set(['mp.weixin.qq.com', '127.0.0.1', 'x.com'])
+export const ALLOWED_OPTIONAL_HOST_PERMISSIONS = ['https://x.com/*', 'https://channels.weixin.qq.com/*']
+export const ALLOWED_EXTENSION_HOSTS = new Set(['mp.weixin.qq.com', '127.0.0.1', 'x.com', 'channels.weixin.qq.com'])
 
 /**
  * Validate Chrome MV3 manifest permissions, host permissions, and declared icon assets.

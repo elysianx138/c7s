@@ -6,7 +6,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
-import { AnalyticsStore } from './store.mjs'
+import { AnalyticsStore, PLATFORMS } from './store.mjs'
 
 const hubRoot = fileURLToPath(new URL('../', import.meta.url))
 const workspaceRoot = resolve(hubRoot, '..')
@@ -49,7 +49,9 @@ function mean(nums) {
 }
 
 function normPlatform(p) {
-  return p === 'x' ? 'x' : 'wechat'
+  if (p === undefined) return 'wechat'
+  if (typeof p === 'string' && PLATFORMS.includes(p)) return p
+  throw new Error(`Invalid platform "${String(p)}". Expected one of: ${PLATFORMS.join(', ')}`)
 }
 
 function fmtArticleRow(a, avgViews = 0, platform = 'wechat') {
@@ -194,6 +196,7 @@ function buildOverviewData(range = 'all', platform = 'wechat') {
   const withComp = scoped.filter(a => a.totals.completionRate > 0)
 
   return {
+    platform: targetPlatform,
     updatedAt: data.updatedAt,
     range,
     scopedArticleMetrics: {
@@ -265,7 +268,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        platform: { type: 'string', enum: ['wechat', 'x'], description: 'Target platform (default: wechat)' },
+        platform: { type: 'string', enum: PLATFORMS, description: 'Target platform (default: wechat)' },
         range: { type: 'string', enum: ['all', '30d', '7d'], description: 'Publishing date window (default: all)' },
       },
     },
@@ -276,7 +279,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        platform: { type: 'string', enum: ['wechat', 'x'], description: 'Target platform (default: wechat)' },
+        platform: { type: 'string', enum: PLATFORMS, description: 'Target platform (default: wechat)' },
         range: { type: 'string', enum: ['all', '30d', '7d'], description: 'Publishing date window (default: all)' },
         postType: { type: 'string', enum: ['original', 'thread', 'quote', 'reply'], description: 'Filter X posts by postType (only applies when platform=x)' },
         sortBy: {
@@ -299,7 +302,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        platform: { type: 'string', enum: ['wechat', 'x'], description: 'Target platform (default: wechat)' },
+        platform: { type: 'string', enum: PLATFORMS, description: 'Target platform (default: wechat)' },
         range: { type: 'string', enum: ['all', '30d', '7d'], description: 'Publishing date window (default: all)' },
       },
     },
@@ -310,7 +313,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        platform: { type: 'string', enum: ['wechat', 'x'], description: 'Target platform (default: wechat)' },
+        platform: { type: 'string', enum: PLATFORMS, description: 'Target platform (default: wechat)' },
         longTailOnly: { type: 'boolean', description: 'Return only items published > 7 days ago (default: false)' },
         limit: { type: 'number', description: 'Max items to return (default: 10)' },
       },
@@ -322,7 +325,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        platform: { type: 'string', enum: ['wechat', 'x'], description: 'Target platform (default: wechat)' },
+        platform: { type: 'string', enum: PLATFORMS, description: 'Target platform (default: wechat)' },
         groupAName: { type: 'string', description: 'Label for Group A' },
         groupAKeywords: { type: 'array', items: { type: 'string' }, description: 'Title keywords matching Group A (OR logic)' },
         groupBName: { type: 'string', description: 'Label for Group B' },
@@ -338,7 +341,7 @@ const TOOLS = [
     inputSchema: {
       type: 'object',
       properties: {
-        platform: { type: 'string', enum: ['wechat', 'x'], description: 'Target platform (default: wechat)' },
+        platform: { type: 'string', enum: PLATFORMS, description: 'Target platform (default: wechat)' },
         query: { type: 'string', description: 'Article/post slug or title/Hook substring' },
         includeContent: { type: 'boolean', description: 'Include local Markdown content (WeChat) or fullText (X) (default: false)' },
         maxContentChars: { type: 'number', description: 'Max characters of local Markdown to return (default: 3000)' },
@@ -521,7 +524,7 @@ function executeTool(name, args = {}) {
     for (const a of pts) {
       const highV = a.totals.views >= medViews
       const highC = a.totals.completionRate >= avgComp
-      const row = fmtArticleRow(a, avgViews, 'wechat')
+      const row = fmtArticleRow(a, avgViews, platform)
       if (highV && highC) quadrants.high_views_high_completion.push(row)
       else if (!highV && highC) quadrants.low_views_high_completion.push(row)
       else if (highV && !highC) quadrants.high_views_low_completion.push(row)
