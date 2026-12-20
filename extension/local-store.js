@@ -5,7 +5,14 @@ const DB_KEY = 'c7sDb'
 
 let dbWriteQueue = Promise.resolve()
 function withDbLock(fn) {
-  const run = dbWriteQueue.then(fn, fn)
+  const runLocked = () => {
+    const locks = globalThis.navigator?.locks
+    if (locks && typeof locks.request === 'function') {
+      return locks.request(DB_KEY, fn)
+    }
+    return fn()
+  }
+  const run = dbWriteQueue.then(runLocked, runLocked)
   dbWriteQueue = run.catch(() => {})
   return run
 }

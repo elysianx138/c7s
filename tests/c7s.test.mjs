@@ -1073,4 +1073,121 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.equal(syncScope.hidden, false)
     assert.equal(includeX.checked, false)
   })
+
+  it('#8 serializes cross-instance ingestLocalPayload and saveLocalNote and routes dashboard writes to background', async t => {
+    const storeA = await import('../extension/local-store.js?instance=a')
+    const storeB = await import('../extension/local-store.js?instance=b')
+    const { source } = await import('../extension/dashboard-source.js')
+
+    const prevChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+    t.after(() => {
+      if (prevChrome) Object.defineProperty(globalThis, 'chrome', prevChrome)
+      else delete globalThis.chrome
+      if (prevNavigator) Object.defineProperty(globalThis, 'navigator', prevNavigator)
+      else delete globalThis.navigator
+    })
+
+    // Simulate Web Locks API shared across realms/module instances
+    const lockChains = new Map()
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        locks: {
+          request: (name, fn) => {
+            const prev = lockChains.get(name) || Promise.resolve()
+            const next = prev.then(fn, fn)
+            lockChains.set(name, next.catch(() => {}))
+            return next
+          },
+        },
+      },
+    })
+
+    for (const order of [['sync', 'note'], ['note', 'sync']]) {
+      let backing = storeA.emptyDb()
+      backing.snapshots = [{
+        id: 'hist_1',
+        capturedAt: '2026-01-01T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '10',
+        articleSlug: 'ext:wechat:10',
+        title: 'History',
+        publishedAt: '2026-01-01',
+        url: '',
+        metrics: { views: 10 },
+      }]
+      backing.notesBySlug = { 'ext:wechat:10': 'old note' }
+
+      globalThis.chrome = {
+        storage: {
+          local: {
+            get: async () => {
+              const snap = structuredClone(backing)
+              await new Promise(r => setTimeout(r, 15))
+              return { c7sDb: snap }
+            },
+            set: async obj => {
+              backing = structuredClone(obj.c7sDb)
+            },
+          },
+        },
+      }
+
+      const ops = {
+        sync: () => storeA.ingestLocalPayload({
+          platform: 'wechat',
+          capturedAt: '2026-01-02T00:00:00.000Z',
+          items: [{ platformArticleId: '20', title: 'New Synced', views: 50 }],
+        }),
+        note: () => storeB.saveLocalNote({
+          articleSlug: 'ext:wechat:10',
+          note: 'updated note',
+        }),
+      }
+
+      const [r1, r2] = await Promise.all([ops[order[0]](), ops[order[1]]()])
+      assert.equal(r1.ok, true)
+      assert.equal(r2.ok, true)
+
+      const finalDb = await storeA.readLocalDb()
+      assert.equal(finalDb.snapshots.length, 2)
+      assert.ok(finalDb.snapshots.some(s => s.platformArticleId === '10'))
+      assert.ok(finalDb.snapshots.some(s => s.platformArticleId === '20'))
+      assert.equal(finalDb.syncLogs.length, 1)
+      assert.equal(finalDb.notesBySlug['ext:wechat:10'], 'updated note')
+    }
+
+    // Verify dashboard-source routes saveNote & importData through background and surfaces import conflicts
+    const sent = []
+    globalThis.chrome = {
+      runtime: {
+        sendMessage: async msg => {
+          sent.push(msg)
+          if (msg.type === 'IMPORT_BACKUP') {
+            return { ok: false, conflict: true, message: '正在同步数据，请等待同步完成后再导入备份。' }
+          }
+          return { ok: true, articleSlug: msg.articleSlug, note: msg.note }
+        },
+      },
+    }
+    const saved = await source.saveNote({ articleSlug: 'ext:wechat:10', note: 'via bg' })
+    assert.equal(saved.ok, true)
+    assert.equal(sent[0].type, 'SAVE_NOTE')
+    assert.equal(sent[0].articleSlug, 'ext:wechat:10')
+    await assert.rejects(
+      () => source.importData({ snapshots: [] }),
+      /正在同步数据/
+    )
+    assert.equal(sent[1].type, 'IMPORT_BACKUP')
+
+    // Verify background single-writer wiring and sync conflict guard
+    const bg = readFileSync(join(extensionDir, 'background.js'), 'utf8')
+    assert.match(bg, /msg\?\.type === 'SAVE_NOTE'/)
+    assert.match(bg, /msg\?\.type === 'IMPORT_BACKUP'/)
+    assert.match(bg, /if \(activeSyncs > 0\)/)
+    const ds = readFileSync(join(extensionDir, 'dashboard-source.js'), 'utf8')
+    assert.doesNotMatch(ds, /saveLocalNote|importLocalDbBackup/)
+  })
 })

@@ -1,14 +1,26 @@
-import { getLocalDashboardSummary, importLocalDbBackup, readLocalDb, saveLocalNote } from './local-store.js'
+import { getLocalDashboardSummary, readLocalDb } from './local-store.js'
 
 const xAccess = { permissions: ['cookies'], origins: ['https://x.com/*'] }
 
-async function send(type) {
+async function send(type, payload = {}) {
   try {
-    return await chrome.runtime.sendMessage({ type }) ?? { ok: false }
+    return await chrome.runtime.sendMessage({ type, ...payload }) ?? { ok: false }
   }
   catch (err) {
     return { ok: false, message: err.message }
   }
+}
+
+async function saveNote({ articleSlug, note }) {
+  const result = await send('SAVE_NOTE', { articleSlug, note })
+  if (!result.ok) throw new Error(result.message || '保存失败')
+  return result
+}
+
+async function importData(backup) {
+  const result = await send('IMPORT_BACKUP', { backup })
+  if (!result.ok) throw new Error(result.message || '导入失败')
+  return result
 }
 
 async function sync(platform, includeX = false) {
@@ -38,9 +50,9 @@ export const source = {
   initialPlatform,
   hasXAccess: () => chrome.permissions.contains(xAccess),
   getDashboard: getLocalDashboardSummary,
-  saveNote: saveLocalNote,
+  saveNote,
   exportData: readLocalDb,
-  importData: importLocalDbBackup,
+  importData,
   sync,
   onUpdate(refresh) {
     chrome.runtime.onMessage.addListener(msg => {

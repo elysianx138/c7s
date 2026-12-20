@@ -1,5 +1,5 @@
 import { handleDemoNavigation, answerDashboard } from './demo-handoff.js'
-import { ingestLocalPayload } from './local-store.js'
+import { importLocalDbBackup, ingestLocalPayload, saveLocalNote } from './local-store.js'
 import { hasXPermission, syncX } from './x-adapter.js'
 
 const DEFAULT_HUB_URL = 'http://127.0.0.1:8810'
@@ -809,21 +809,52 @@ chrome.runtime.onInstalled.addListener(async () => {
   await applySchedule(intervalMinutes)
 })
 
+let activeSyncs = 0
+async function trackSync(fn) {
+  activeSyncs++
+  try {
+    return await fn()
+  }
+  finally {
+    activeSyncs--
+  }
+}
+
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === ALARM_NAME) {
-    syncWechat('schedule')
+    trackSync(() => syncWechat('schedule'))
   }
 })
 
-chrome.runtime.onMessage.addListener((msg, _sender, sendResponse) => {
+chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
+  if (sender?.id && sender.id !== chrome.runtime.id) return
   if (msg?.type === 'SYNC_NOW') {
-    syncWechat('extension').then(sendResponse)
+    trackSync(() => syncWechat('extension')).then(sendResponse)
     return true
   }
   if (msg?.type === 'SYNC_X') {
-    getSettings()
-      .then(settings => syncX('extension', { ...(msg.options || {}), hubUrl: settings.hubUrl }))
+    trackSync(() => getSettings()
+      .then(settings => syncX('extension', { ...(msg.options || {}), hubUrl: settings.hubUrl })))
       .then(sendResponse)
+    return true
+  }
+  if (msg?.type === 'SAVE_NOTE') {
+    saveLocalNote({ articleSlug: msg.articleSlug, note: msg.note })
+      .then(sendResponse)
+      .catch(err => sendResponse({ ok: false, message: err instanceof Error ? err.message : String(err) }))
+    return true
+  }
+  if (msg?.type === 'IMPORT_BACKUP') {
+    if (activeSyncs > 0) {
+      sendResponse({ ok: false, conflict: true, message: '正在同步数据，请等待同步完成后再导入备份。' })
+      return
+    }
+    importLocalDbBackup(msg.backup)
+      .then(res => {
+        chrome.runtime.sendMessage?.({ type: 'C7S_DATA_UPDATED' })?.catch?.(() => {})
+        sendResponse(res)
+      })
+      .catch(err => sendResponse({ ok: false, message: err instanceof Error ? err.message : String(err) }))
     return true
   }
   if (msg?.type === 'SET_SCHEDULE') {
