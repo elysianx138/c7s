@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
@@ -2030,6 +2030,240 @@ describe('Issue regressions (#5, #6, #7)', () => {
     const sample = '同步成功：44 篇长文（44 篇有阅读） + 3 篇贴图 + 画像 · 收益 ¥10.87'
     assert.equal(formatZh(sample), sample)
     assert.equal(formatEn(sample), 'Synced: 44 articles (44 with views) + 3 notes + audience · rev ¥10.87')
+  })
+
+  it('#24-#26,#34,#35 hardens mirror CORS, corrupted DB protection, cross-process locking, fuzzy binding, and MCP schema validation', async t => {
+    const { AnalyticsStore } = await import('../server/store.mjs')
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-mirror-safety-'))
+    t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+    const dataFile = join(tmpDir, 'metrics.json')
+    const articlesDir = join(tmpDir, 'articles')
+    mkdirSync(join(articlesDir, 'my-article'), { recursive: true })
+    writeFileSync(join(articlesDir, 'my-article', 'article.json'), JSON.stringify({ title: 'Same Title Post' }))
+    const store = new AnalyticsStore({ articlesDir, dataFile })
+
+    // #34: two distinct platformArticleIds with same title must NOT merge into one local slug
+    store.ingest({
+      platform: 'x',
+      items: [
+        { platformArticleId: '101', title: 'Same Title Post', views: 1 },
+        { platformArticleId: '102', title: 'Same Title Post', views: 2 },
+      ],
+    })
+    const summary34 = store.getDashboardSummary({ platform: 'x' })
+    assert.equal(summary34.articles.length, 2)
+    assert.equal(summary34.kpi.totalViews, 3)
+
+    // #26: two concurrent child processes writing notes must not lose updates
+    const writer = (slug, note) => new Promise((resolve, reject) => {
+      const code = `import { AnalyticsStore } from ${JSON.stringify(new URL('../server/store.mjs', import.meta.url).href)}; const s = new AnalyticsStore({ articlesDir: ${JSON.stringify(articlesDir)}, dataFile: ${JSON.stringify(dataFile)} }); for (let i = 0; i < 8; i++) s.saveNote({ articleSlug: '${slug}-' + i, note: '${note}-' + i })`
+      const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: 'inherit' })
+      child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))))
+    })
+    await Promise.all([writer('a', 'na'), writer('b', 'nb')])
+    const db26 = store.readDb()
+    for (let i = 0; i < 8; i++) {
+      assert.equal(db26.notesBySlug[`a-${i}`], `na-${i}`)
+      assert.equal(db26.notesBySlug[`b-${i}`], `nb-${i}`)
+    }
+
+    // #25: corrupted JSON must throw instead of silently returning emptyDb and overwriting data
+    writeFileSync(dataFile, '{corrupted json', 'utf8')
+    assert.throws(() => store.readDb(), /Corrupted database JSON/)
+    assert.throws(() => store.saveNote({ articleSlug: 'x', note: 'keep' }), /Corrupted database JSON/)
+    assert.equal(readFileSync(dataFile, 'utf8'), '{corrupted json')
+
+    // #24 & #44: reject arbitrary websites AND unauthorized browser extensions; allow explicitly configured origin + token
+    const port = 18810 + Math.floor(Math.random() * 500)
+    const allowedExtOrigin = 'chrome-extension://c7s-allowed-id'
+    const mirror = spawn(process.execPath, [join(repoRoot, 'server/index.mjs')], {
+      env: {
+        ...process.env,
+        ANALYTICS_PORT: String(port),
+        ANALYTICS_DB: join(tmpDir, 'http-metrics.json'),
+        ARTICLES_DIR: articlesDir,
+        C7S_ALLOWED_ORIGINS: allowedExtOrigin,
+        C7S_MIRROR_TOKEN: 'secret-mirror-token',
+      },
+      stdio: 'ignore',
+    })
+    t.after(() => mirror.kill())
+    await new Promise(resolve => setTimeout(resolve, 350))
+    const evilRes = await fetch(`http://127.0.0.1:${port}/api/export`, { headers: { Origin: 'https://evil.example' } })
+    assert.equal(evilRes.status, 403)
+    const otherExtRes = await fetch(`http://127.0.0.1:${port}/api/export`, { headers: { Origin: 'chrome-extension://other-extension-id' } })
+    assert.equal(otherExtRes.status, 403)
+    const otherExtWrite = await fetch(`http://127.0.0.1:${port}/api/note`, {
+      method: 'POST',
+      headers: { Origin: 'chrome-extension://other-extension-id', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ articleSlug: 'x', note: 'pwn' }),
+    })
+    assert.equal(otherExtWrite.status, 403)
+    const noTokenRes = await fetch(`http://127.0.0.1:${port}/api/export`, { headers: { Origin: allowedExtOrigin } })
+    assert.equal(noTokenRes.status, 401)
+    const okRes = await fetch(`http://127.0.0.1:${port}/api/health`, { headers: { Origin: allowedExtOrigin } })
+    assert.equal(okRes.status, 200)
+    assert.equal(okRes.headers.get('access-control-allow-origin'), allowedExtOrigin)
+    const okExport = await fetch(`http://127.0.0.1:${port}/api/export`, {
+      headers: { Origin: allowedExtOrigin, Authorization: 'Bearer secret-mirror-token' },
+    })
+    assert.equal(okExport.status, 200)
+
+    // #43: legacy auto-matched snapshot without manual binding preserves unique slug on re-sync;
+    // ambiguous shared slug does NOT merge distinct IDs
+    const upgradeDb = join(tmpDir, 'upgrade-metrics.json')
+    const upgradeStore = new AnalyticsStore({ articlesDir, dataFile: upgradeDb })
+    upgradeStore.writeDb({
+      version: 2,
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      syncLogs: [],
+      bindings: {},
+      notesBySlug: { 'my-article': 'legacy memo' },
+      audienceByPlatform: {},
+      revenueByPlatform: {},
+      snapshots: [
+        {
+          id: 'old-123',
+          capturedAt: '2026-12-19T00:00:00.000Z',
+          source: 'extension',
+          platform: 'wechat',
+          platformArticleId: '123',
+          articleSlug: 'my-article',
+          title: 'Same Title Post',
+          publishedAt: '2026-12-18',
+          url: '',
+          metrics: { views: 50 },
+        },
+        {
+          id: 'old-amb-1',
+          capturedAt: '2026-12-19T00:00:00.000Z',
+          source: 'extension',
+          platform: 'x',
+          platformArticleId: '201',
+          articleSlug: 'ambiguous-slug',
+          title: 'Dup A',
+          publishedAt: '2026-12-18',
+          url: '',
+          metrics: { views: 10 },
+        },
+        {
+          id: 'old-amb-2',
+          capturedAt: '2026-12-19T00:00:00.000Z',
+          source: 'extension',
+          platform: 'x',
+          platformArticleId: '202',
+          articleSlug: 'ambiguous-slug',
+          title: 'Dup B',
+          publishedAt: '2026-12-18',
+          url: '',
+          metrics: { views: 20 },
+        },
+      ],
+    })
+    upgradeStore.ingest({
+      platform: 'wechat',
+      items: [{ platformArticleId: '123', title: 'Same Title Post', views: 80 }],
+    })
+    const wxSummary = upgradeStore.getDashboardSummary({ platform: 'wechat' })
+    assert.equal(wxSummary.articles.length, 1)
+    assert.equal(wxSummary.articles[0].slug, 'my-article')
+    assert.equal(wxSummary.articles[0].totals.views, 80)
+    assert.equal(wxSummary.articles[0].note, 'legacy memo')
+
+    const ambRes = upgradeStore.ingest({
+      platform: 'x',
+      items: [
+        { platformArticleId: '201', title: 'Dup A', views: 15 },
+        { platformArticleId: '202', title: 'Dup B', views: 25 },
+      ],
+    })
+    assert.deepEqual(ambRes.matchedSlugs, ['ext:x:201', 'ext:x:202'])
+
+    // #55: postToMirror attaches Authorization: Bearer when token is configured and surfaces 401/403 warnings
+    const { postToMirror } = await import('../extension/mirror-client.js')
+    const fail401 = await postToMirror(`http://127.0.0.1:${port}`, { platform: 'wechat', items: [] }, '')
+    assert.equal(fail401.ok, false)
+    assert.equal(fail401.status, 401)
+    assert.match(fail401.warning, /HTTP 401/)
+    const okIngest = await postToMirror(
+      `http://127.0.0.1:${port}`,
+      { platform: 'wechat', items: [{ platformArticleId: '551', title: 'Mirror Auth Test', views: 7 }] },
+      'secret-mirror-token',
+    )
+    assert.equal(okIngest.ok, true)
+    assert.equal(okIngest.warning, '')
+    for (const file of ['background.js', 'x-adapter.js', 'channels-adapter.js']) {
+      assert.match(readFileSync(join(extensionDir, file), 'utf8'), /postToMirror\(/)
+    }
+
+    // #56: distinguish CORS rejection (reachable health probe) from offline mirror, and forward mirrorWarning
+    const prevFetch = globalThis.fetch
+    try {
+      globalThis.fetch = async (url, opts) => {
+        if (String(url).endsWith('/api/ingest')) throw new TypeError('Failed to fetch')
+        if (String(url).endsWith('/api/health') && opts?.mode === 'no-cors') return { type: 'opaque' }
+        throw new TypeError('unexpected')
+      }
+      const corsBlocked = await postToMirror(`http://127.0.0.1:${port}`, { platform: 'wechat', items: [] }, '')
+      assert.equal(corsBlocked.ok, false)
+      assert.equal(corsBlocked.corsBlocked, true)
+      assert.match(corsBlocked.warning, /CORS|C7S_ALLOWED_ORIGINS/)
+
+      globalThis.fetch = async () => { throw new TypeError('Connection refused') }
+      const offline = await postToMirror(`http://127.0.0.1:${port}`, { platform: 'wechat', items: [] }, '')
+      assert.equal(offline.ok, false)
+      assert.equal(offline.offline, true)
+      assert.equal(offline.warning, '')
+    }
+    finally {
+      globalThis.fetch = prevFetch
+    }
+
+    const { source: extSource } = await import('../extension/dashboard-source.js')
+    const prevChrome = globalThis.chrome
+    try {
+      globalThis.chrome = {
+        permissions: { async contains() { return true }, async request() { return true } },
+        runtime: {
+          async sendMessage(msg) {
+            if (msg.type === 'SYNC_NOW') return { ok: true, mirrorWarning: '本地镜像写入失败（HTTP 401）', message: '同步成功 · 本地镜像写入失败（HTTP 401）' }
+            if (msg.type === 'SYNC_X') return { ok: true, mirrorWarning: '本地镜像写入失败（HTTP 403）', message: '𝕏 同步成功 · 本地镜像写入失败（HTTP 403）' }
+            return { ok: true, mirrorWarning: '本地镜像写入失败（HTTP 401）', message: '视频号同步成功 · 本地镜像写入失败（HTTP 401）' }
+          },
+        },
+      }
+      const wxRes = await extSource.sync('wechat')
+      assert.match(wxRes.message, /HTTP 401/)
+      const xRes = await extSource.sync('x')
+      assert.match(xRes.message, /HTTP 403/)
+      const chRes = await extSource.sync('wechat_channels')
+      assert.match(chRes.message, /HTTP 401/)
+      const ovRes = await extSource.sync('overview', true)
+      assert.match(ovRes.message, /HTTP 401/)
+      assert.match(ovRes.message, /HTTP 403/)
+    }
+    finally {
+      globalThis.chrome = prevChrome
+    }
+
+    // #35: MCP save_article_note rejects missing note instead of clearing existing note
+    const mcpData = join(tmpDir, 'mcp-metrics.json')
+    const mcpStore = new AnalyticsStore({ articlesDir, dataFile: mcpData })
+    mcpStore.saveNote({ articleSlug: 'demo-slug', note: 'preserve me' })
+    const mcp = spawn(process.execPath, [join(repoRoot, 'server/mcp.mjs')], {
+      env: { ...process.env, C7S_DATA_FILE: mcpData, ARTICLES_DIR: articlesDir },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    t.after(() => mcp.kill())
+    let out = ''
+    mcp.stdout.on('data', chunk => { out += chunk.toString('utf8') })
+    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'save_article_note', arguments: { articleSlug: 'demo-slug' } } }) + '\n')
+    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'save_article_note', arguments: { articleSlug: 'demo-slug', note: '' } } }) + '\n')
+    await new Promise(resolve => setTimeout(resolve, 300))
+    const lines = out.trim().split('\n').map(l => JSON.parse(l))
+    assert.ok(lines[0].error || lines[0].result?.isError)
+    assert.equal(lines[1].error, undefined)
+    assert.equal(mcpStore.readDb().notesBySlug['demo-slug'], undefined)
   })
 
   it('#29,#33 validates imported backup snapshots and migrates legacy _1 notes/bindings', async () => {

@@ -410,7 +410,49 @@ const PROMPTS = [
   },
 ]
 
+function validateToolArgs(toolName, args) {
+  const tool = TOOLS.find(t => t.name === toolName)
+  if (!tool) throw new Error(`Unknown tool: ${toolName}`)
+  if (!args || typeof args !== 'object' || Array.isArray(args)) {
+    throw new Error(`Invalid arguments for ${toolName}: expected object`)
+  }
+  const schema = tool.inputSchema || {}
+  const required = Array.isArray(schema.required) ? schema.required : []
+  for (const key of required) {
+    if (!Object.hasOwn(args, key) || args[key] === undefined || args[key] === null) {
+      throw new Error(`Missing required argument "${key}" for ${toolName}`)
+    }
+  }
+  const props = schema.properties || {}
+  for (const [key, spec] of Object.entries(props)) {
+    if (!Object.hasOwn(args, key) || args[key] === undefined) continue
+    const val = args[key]
+    if (spec.type === 'string' && typeof val !== 'string') {
+      if (key === 'platform') {
+        throw new Error(`Invalid platform "${String(val)}". Expected one of: ${PLATFORMS.join(', ')}`)
+      }
+      throw new Error(`Invalid argument "${key}" for ${toolName}: expected string`)
+    }
+    if (spec.type === 'number' && (typeof val !== 'number' || !Number.isFinite(val))) {
+      throw new Error(`Invalid argument "${key}" for ${toolName}: expected finite number`)
+    }
+    if (spec.type === 'boolean' && typeof val !== 'boolean') {
+      throw new Error(`Invalid argument "${key}" for ${toolName}: expected boolean`)
+    }
+    if (spec.type === 'array' && !Array.isArray(val)) {
+      throw new Error(`Invalid argument "${key}" for ${toolName}: expected array`)
+    }
+    if (Array.isArray(spec.enum) && !spec.enum.includes(val)) {
+      if (key === 'platform') {
+        throw new Error(`Invalid platform "${val}". Expected one of: ${spec.enum.join(', ')}`)
+      }
+      throw new Error(`Invalid argument "${key}" for ${toolName}: expected one of ${spec.enum.join(', ')}`)
+    }
+  }
+}
+
 function executeTool(name, args = {}) {
+  validateToolArgs(name, args)
   const platform = normPlatform(args.platform)
 
   if (name === 'get_account_overview') {
