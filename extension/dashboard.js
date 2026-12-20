@@ -1,9 +1,9 @@
-import { getLocalDashboardSummary, importLocalDbBackup, readLocalDb, saveLocalNote } from './local-store.js'
+import { source } from './dashboard-source.js'
 
 const state = {
-  platform: ['wechat', 'x', 'overview'].includes(localStorage.getItem('c7s-platform'))
+  platform: source.initialPlatform?.() ?? (['wechat', 'x', 'overview'].includes(localStorage.getItem('c7s-platform'))
     ? localStorage.getItem('c7s-platform')
-    : 'wechat',
+    : 'wechat'),
   range: 'all', // 'all' | '30d' | '7d'
   postType: 'non_reply', // 'non_reply' | 'all' | 'original' | 'thread' | 'quote' | 'reply'
   query: '',
@@ -1226,13 +1226,13 @@ function renderTable(articles) {
     const saveBtn = expandRow.querySelector('.inline-save-note')
     const textarea = expandRow.querySelector('.inline-note-input')
     const statusEl = expandRow.querySelector('.inline-note-status')
-    if (saveBtn && art) {
+    if (saveBtn && art && source.saveNote) {
       saveBtn.addEventListener('click', async (e) => {
         e.stopPropagation()
         const note = textarea.value.trim()
         statusEl.textContent = t('保存中...', 'Saving...')
         try {
-          await saveLocalNote({ articleSlug: art.slug, note })
+          await source.saveNote({ articleSlug: art.slug, note })
           art.note = note
           statusEl.textContent = t('已保存到本地', 'Saved locally')
           const titleEl = tbody.querySelector(`tr.article-row[data-slug="${CSS.escape(art.slug)}"] .article-title`)
@@ -1402,6 +1402,8 @@ function renderXFormatDistribution(scoped) {
 function applyPlatformChrome() {
   const p = state.platform
   const isOverview = p === 'overview'
+  $('#syncScope').classList.toggle('hidden', !isOverview || !state.hasXAccess)
+  if (!isOverview) $('#includeX').checked = false
   const isX = p === 'x'
 
   $('#platformTabs')?.querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el.dataset.platform === p))
@@ -1773,8 +1775,8 @@ function renderAll(data) {
 async function fetchDashboard({ force = false } = {}) {
   if (state.platform === 'overview') {
     const [wx, x] = await Promise.all([
-      getLocalDashboardSummary({ platform: 'wechat' }),
-      getLocalDashboardSummary({ platform: 'x' }),
+      source.getDashboard({ platform: 'wechat' }),
+      source.getDashboard({ platform: 'x' }),
     ])
     state.overviewData = { wechat: wx, x }
     const sig = `ov|${wx.updatedAt || ''}|${x.updatedAt || ''}|${wx.kpi?.articleCount || 0}|${x.kpi?.articleCount || 0}`
@@ -1784,7 +1786,7 @@ async function fetchDashboard({ force = false } = {}) {
     return
   }
 
-  const data = await getLocalDashboardSummary({ platform: state.platform })
+  const data = await source.getDashboard({ platform: state.platform })
   const sig = `${state.platform}|${data.updatedAt || ''}|${data.kpi?.totalViews || 0}|${data.kpi?.articleCount || 0}|${data.syncLogs?.[0]?.id || ''}`
   if (!force && sig === state.lastSignature) return
   state.lastSignature = sig
@@ -1870,6 +1872,7 @@ const STATIC_I18N = [
   ['#btnExportJson', '全量数据备份 (JSON)', 'Full Backup (JSON)'],
   ['#btnImportJson', '导入 JSON 备份恢复…', 'Restore JSON Backup…'],
   ['#btnSyncNow', '立即同步', 'Sync Now'],
+  ['#includeXLabel', '同时同步 X', 'Also sync X'],
   ['#trendTabs [data-trend="revenue"]', '收益与曝光', 'Revenue & Ads'],
   ['#trendTabs [data-trend="views"]', '阅读趋势', 'Views Trend'],
   ['#rankTabs [data-rank="top"]', '总排行', 'Top'],
@@ -2199,7 +2202,7 @@ function exportMarkdown() {
 }
 
 async function exportJsonBackup() {
-  const json = await readLocalDb()
+  const json = await source.exportData()
   const stamp = new Date().toISOString().slice(0, 10)
   downloadBlob(`c7s-backup-${stamp}.json`, JSON.stringify(json, null, 2), 'application/json;charset=utf-8')
 }
@@ -2433,6 +2436,15 @@ $('#btnTheme').addEventListener('click', () => {
   localStorage.setItem('doocs-analytics-theme', next)
 })
 
+// Only show actions supported by the current data source.
+if (source.sync) $('#btnSyncNow').classList.remove('hidden')
+else $('#btnSyncNow').remove()
+if (source.importData) $('#btnImportJson').classList.remove('hidden')
+else {
+  $('#btnImportJson').remove()
+  $('#importJsonInput').remove()
+}
+
 // Init theme, privacy, persisted tab & smart refresh
 if (localStorage.getItem('doocs-analytics-theme') === 'dark') {
   document.documentElement.dataset.theme = 'dark'
@@ -2449,58 +2461,38 @@ document.addEventListener('visibilitychange', () => {
   }
 })
 
-// Extension-native Sync Now button (dispatches WeChat, X with progressive permission, or both on Overview)
 const btnSyncNow = $('#btnSyncNow')
-if (btnSyncNow) {
-  btnSyncNow.addEventListener('click', async () => {
-    btnSyncNow.disabled = true
-    btnSyncNow.textContent = t('同步中…', 'Syncing…')
-    try {
-      if (state.platform === 'x') {
-        const hasPerm = await chrome.permissions.contains({ permissions: ['cookies'], origins: ['https://x.com/*'] })
-        if (!hasPerm) {
-          const granted = await chrome.permissions.request({ permissions: ['cookies'], origins: ['https://x.com/*'] })
-          if (!granted) {
-            alert(t('未授予 x.com 访问权限，无法读取当前浏览器的 X 登录态。', 'Permission to access x.com was denied. Cannot read your local X session.'))
-            return
-          }
-        }
-        const res = await chrome.runtime.sendMessage({ type: 'SYNC_X' })
-        if (res?.ok) {
-          await fetchDashboard({ force: true })
-        }
-        else if (res?.message) {
-          alert(res.message)
-        }
-      }
-      else if (state.platform === 'overview') {
-        const hasX = await chrome.permissions.contains({ permissions: ['cookies'], origins: ['https://x.com/*'] })
-        const [wxRes, xRes] = await Promise.all([
-          chrome.runtime.sendMessage({ type: 'SYNC_NOW' }),
-          hasX ? chrome.runtime.sendMessage({ type: 'SYNC_X' }) : Promise.resolve(null),
-        ])
-        await fetchDashboard({ force: true })
-        if (!wxRes?.ok && (!xRes || !xRes.ok)) {
-          const msg = [wxRes?.message, xRes?.message].filter(Boolean).join('\n')
-          if (msg) alert(msg)
-        }
-      }
-      else {
-        const res = await chrome.runtime.sendMessage({ type: 'SYNC_NOW' })
-        if (res?.ok) {
-          await fetchDashboard({ force: true })
-        }
-        else if (res?.message) {
-          alert(res.message)
-        }
-      }
-    }
-    finally {
-      btnSyncNow.disabled = false
-      btnSyncNow.textContent = t('立即同步', 'Sync Now')
-    }
+if (source.hasXAccess) {
+  source.hasXAccess().then(granted => {
+    state.hasXAccess = granted
+    $('#syncScope').classList.toggle('hidden', state.platform !== 'overview' || !granted)
   })
 }
+btnSyncNow?.addEventListener('click', async () => {
+  const syncPlatform = state.platform
+  const includeX = $('#includeX').checked
+  btnSyncNow.disabled = true
+  btnSyncNow.textContent = t('同步中…', 'Syncing…')
+  try {
+    const result = await source.sync(syncPlatform, includeX)
+    if (syncPlatform === 'x' && !result.denied) {
+      state.hasXAccess = source.hasXAccess ? await source.hasXAccess() : true
+      $('#syncScope').classList.toggle('hidden', state.platform !== 'overview' || !state.hasXAccess)
+    }
+    if (result.refresh) await fetchDashboard({ force: true })
+    if (result.denied) {
+      alert(t('未授予 x.com 访问权限，无法读取当前浏览器的 X 登录态。', 'Permission to access x.com was denied. Cannot read your local X session.'))
+    }
+    else if (result.message) alert(result.message)
+  }
+  catch (err) {
+    alert(err instanceof Error ? err.message : String(err))
+  }
+  finally {
+    btnSyncNow.disabled = false
+    btnSyncNow.textContent = t('立即同步', 'Sync Now')
+  }
+})
 
 // Import JSON backup (supports migrating existing metrics.json directly)
 const importInput = $('#importJsonInput')
@@ -2514,7 +2506,7 @@ importInput?.addEventListener('change', async (e) => {
   try {
     const text = await file.text()
     const json = JSON.parse(text)
-    const res = await importLocalDbBackup(json)
+    const res = await source.importData(json)
     await fetchDashboard({ force: true })
     alert(isEn()
       ? `Imported: restored ${res.snapshots} historical snapshots`
@@ -2528,9 +2520,4 @@ importInput?.addEventListener('change', async (e) => {
   }
 })
 
-// Live refresh when background.js finishes a sync
-chrome.runtime.onMessage.addListener((msg) => {
-  if (msg?.type === 'C7S_DATA_UPDATED') {
-    fetchDashboard({ force: true })
-  }
-})
+source.onUpdate?.(() => fetchDashboard({ force: true }))

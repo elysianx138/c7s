@@ -80,6 +80,8 @@ describe('1. Syntax, JSON & Zero-Dependency Parity', () => {
       'extension/background.js',
       'extension/dashboard.js',
       'web/app.js',
+      'extension/dashboard-source.js',
+      'web/dashboard-source.js',
     ]
     for (const rel of files) {
       execFileSync(process.execPath, ['--check', join(repoRoot, rel)], { stdio: 'pipe' })
@@ -675,11 +677,517 @@ describe('6. X Adapter Parsers & Multi-Platform Unified Store', () => {
       capped.map(i => i.postType).filter(pt => pt !== 'reply').length,
       3,
     )
+  })
+})
 
-    // P0 regression guard: dashboard Sync Now must dispatch SYNC_X on X tab with optional permissions
-    const dashSrc = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
-    assert.match(dashSrc, /if\s*\(state\.platform\s*===\s*'x'\)/)
-    assert.match(dashSrc, /chrome\.permissions\.request\(\{\s*permissions:\s*\['cookies'\],\s*origins:\s*\['https:\/\/x\.com\/\*'\]/)
-    assert.match(dashSrc, /chrome\.runtime\.sendMessage\(\{\s*type:\s*'SYNC_X'\s*\}\)/)
+describe('Shared dashboard and data sources', () => {
+  it('ships matching views with no direct platform or HTTP calls', () => {
+    execFileSync(process.execPath, [join(repoRoot, 'scripts/build-web.mjs'), '--check'])
+    const ui = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
+    assert.doesNotMatch(ui, /chrome\.|\bfetch\(|local-store\.js/)
+    assert.match(ui, /const syncPlatform = state\.platform/)
+    assert.match(ui, /source\.sync\(syncPlatform, includeX\)/)
+    assert.match(ui, /if \(syncPlatform === 'x' && !result\.denied\)/)
+  })
+
+  it('routes sync by platform and requests X access only on explicit X sync', async t => {
+    const { source } = await import('../extension/dashboard-source.js')
+    let granted = false
+    let requests = 0
+    let listener
+    const messages = []
+    const access = { permissions: ['cookies'], origins: ['https://x.com/*'] }
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, 'chrome', previous)
+      else delete globalThis.chrome
+    })
+    globalThis.chrome = {
+      permissions: {
+        contains: async args => { assert.deepEqual(args, access); return granted },
+        request: async args => { assert.deepEqual(args, access); return ++requests === 2 },
+      },
+      runtime: {
+        sendMessage: async ({ type }) => { messages.push(type); return { ok: true } },
+        onMessage: { addListener: fn => { listener = fn } },
+      },
+    }
+    await source.sync('wechat')
+    await source.sync('overview')
+    assert.equal(requests, 0)
+    assert.equal((await source.sync('x')).denied, true)
+    assert.deepEqual(messages, ['SYNC_NOW', 'SYNC_NOW'])
+    assert.equal((await source.sync('x')).refresh, true)
+    granted = true
+    await source.sync('overview')
+    assert.deepEqual(messages.slice(2), ['SYNC_X', 'SYNC_NOW'])
+    await source.sync('overview', true)
+    await source.sync('x')
+    assert.equal(requests, 2)
+    assert.deepEqual(messages.slice(4), ['SYNC_NOW', 'SYNC_X', 'SYNC_X'])
+    globalThis.chrome.runtime.sendMessage = async ({ type }) => type === 'SYNC_X'
+      ? { ok: false, message: 'X expired' } : { ok: true }
+    assert.equal((await source.sync('overview')).message, '')
+    const partial = await source.sync('overview', true)
+    assert.equal(partial.refresh, true)
+    assert.match(partial.message, /公众号同步成功.*\n.*X expired/)
+    globalThis.chrome.runtime.sendMessage = async ({ type }) => {
+      if (type === 'SYNC_NOW') throw new Error('wechat offline')
+      return { ok: true }
+    }
+    const reverse = await source.sync('overview', true)
+    assert.equal(reverse.refresh, true)
+    assert.match(reverse.message, /wechat offline.*\nX同步成功/)
+    globalThis.chrome.runtime.sendMessage = async () => ({ ok: false })
+    assert.equal((await source.sync('overview', true)).refresh, false)
+    let updates = 0
+    source.onUpdate(() => updates++)
+    listener({ type: 'OTHER' })
+    listener({ type: 'C7S_DATA_UPDATED' })
+    assert.equal(updates, 1)
+  })
+
+  it('uses the mirror API for the web dashboard, notes and backups', async t => {
+    const { source } = await import('../web/dashboard-source.js')
+    assert.equal(source.sync, undefined)
+    assert.equal(source.importData, undefined)
+    const fetch = t.mock.method(globalThis, 'fetch', async path => Response.json({ path }))
+    assert.deepEqual(await source.getDashboard({ platform: 'x' }), { path: '/api/dashboard?platform=x' })
+    const note = { articleSlug: 'a1', note: 'test' }
+    await source.saveNote(note)
+    const [url, options] = fetch.mock.calls[1].arguments
+    assert.equal(url, '/api/note')
+    assert.equal(options.method, 'POST')
+    assert.deepEqual(JSON.parse(options.body), note)
+    assert.deepEqual(await source.exportData(), { path: '/api/export' })
+    fetch.mock.mockImplementationOnce(async () => new Response(null, { status: 500 }))
+    await assert.rejects(source.exportData(), /HTTP 500/)
+  })
+})
+
+describe('GitHub Pages public demo', () => {
+  it('ships no real data and supports offline demo and opt-in web connection', async t => {
+    const out = mkdtempSync(join(tmpdir(), 'c7s-pages-'))
+    t.after(() => rmSync(out, { recursive: true, force: true }))
+    execFileSync(process.execPath, [join(repoRoot, 'scripts/build-pages.mjs'), out])
+    assert.deepEqual(readdirSync(out).sort(), [
+      '.nojekyll', 'app.js', 'dashboard-source.js', 'dashboard-summary.js', 'index.html', 'styles.css',
+    ])
+    for (const name of readdirSync(out)) {
+      const text = readFileSync(join(out, name), 'utf8')
+      assert.doesNotMatch(text, /chrome\.(?:storage|cookies|tabs|permissions)|\bfetch\(|127\.0\.1|local-store\.js/)
+    }
+    const html = readFileSync(join(out, 'index.html'), 'utf8')
+    assert.match(html, /示例数据/)
+    assert.match(html, /id="btnMcp"/)
+    assert.match(html, /id="connectOnly"/)
+    assert.match(html, /id="demoSync"[^>]*>.*立即同步/)
+    assert.match(html, /<dialog id="syncGuide"/)
+    assert.match(html, /app\.js\?v=[a-f0-9]{12}/)
+    const { source } = await import('../scripts/demo-source.js')
+    assert.ok(source.exportData().snapshots.every(s => s.source === 'demo'))
+    for (const platform of ['wechat', 'x']) {
+      const summary = await source.getDashboard({ platform })
+      assert.equal(summary.articles.length, 24)
+      assert.ok(summary.deltas.movers.some(row => row.isLongTail))
+      assert.ok(summary.articles.every(row => row.platforms[platform]))
+    }
+  })
+})
+
+describe('Demo navigation to extension confirmation', () => {
+  it('accepts only c7s demo routes and explicit platform choices', async () => {
+    const { demoPlatform } = await import('../extension/demo-handoff.js')
+    const hash = '#c7s-sync-x-1234'
+    for (const path of ['http://127.0.0.1:8817/', 'https://eidooc.com/c7s/']) {
+      assert.equal(demoPlatform(path + hash), 'x')
+      assert.equal(demoPlatform(path + '#c7s-sync-unknown-1'), null)
+    }
+    for (const path of ['https://eidooc.com/', 'https://eidooc.com.example.org/c7s/', 'http://127.0.0.1:8810/', 'http://eidooc.com/c7s/']) {
+      assert.equal(demoPlatform(path + hash), null)
+    }
+  })
+
+  it('opens only a local confirmation and ignores stale or background tabs', async t => {
+    const { handleDemoNavigation } = await import('../extension/demo-handoff.js')
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, 'chrome', previous)
+      else delete globalThis.chrome
+    })
+    const url = 'http://127.0.0.1:8817/#c7s-sync-wechat-1234'
+    const current = { active: true, url }
+    const updates = []
+    globalThis.chrome = {
+      runtime: { getURL: path => 'local/' + path },
+      windows: { create: async popup => updates.push(popup.url) },
+      tabs: { get: async () => current, update: async (id, tab) => updates.push([id, tab.url]) },
+    }
+    await handleDemoNavigation(1, { url }, current)
+    await handleDemoNavigation(2, { url }, { active: false })
+    current.url = 'about:blank'
+    await handleDemoNavigation(3, { url }, current)
+    assert.equal(updates.length, 2)
+    assert.equal(updates[0][0], 1)
+    assert.match(new URL(updates[0][1]).hash, /^#c7s-wait-/)
+    assert.match(updates[1], /^local\/connect\.html\?tab=1&platform=wechat&/)
+  })
+})
+
+describe('Web dashboard consent', () => {
+  it('restricts external messages to dashboard sites without adding host access', () => {
+    const manifest = JSON.parse(readFileSync(join(extensionDir, 'manifest.json'), 'utf8'))
+    assert.deepEqual(manifest.externally_connectable, {
+      matches: ['http://127.0.0.1/*', 'https://eidooc.com/c7s/*'],
+    })
+  })
+
+  it('checks the top-level sender, read operation, origin grant and revocation', async t => {
+    const { answerDashboard } = await import('../extension/demo-handoff.js')
+    const origin = 'https://eidooc.com'
+    const url = origin + '/c7s/'
+    const sender = { origin, url, frameId: 0, tab: { url } }
+    const msg = { type: 'C7S_VIEW', platform: 'wechat' }
+    const db = {
+      snapshots: [{ articleSlug: 'fixture', platform: 'wechat', capturedAt: new Date().toISOString(),
+        title: 'fixture', fullText: 'private', url: 'private', metrics: { views: 42, extra: 'private' } }],
+      syncLogs: [{ accepted: 1, extra: 'private' }],
+      audienceByPlatform: { wechat: { extra: 'private', genders: [{ label: 'test', extra: 'private' }] } },
+      revenueByPlatform: { wechat: { daily: [{ amount: 2, extra: 'private' }], extra: 'private' } },
+      notesBySlug: { fixture: 'private' },
+    }
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, 'chrome', previous)
+      else delete globalThis.chrome
+    })
+    let allowed = false
+    globalThis.chrome = { storage: { local: { get: async () => ({
+      c7sDb: db, token: 'private', ['c7sView:' + origin]: allowed,
+    }) } } }
+    assert.equal(await answerDashboard(msg, sender), null)
+    allowed = true
+    for (const change of [{ frameId: 1 }, { id: 'other' }, { origin: 'null' }, { url: origin + '/blog' }, { tab: { url: origin } }]) {
+      assert.equal(await answerDashboard(msg, { ...sender, ...change }), null)
+    }
+    for (const type of ['SYNC_NOW', 'GET_STATUS', 'SYNC_X', 'SET_SCHEDULE']) {
+      assert.equal(await answerDashboard({ ...msg, type }, sender), null)
+    }
+    const data = await answerDashboard(msg, sender)
+    assert.equal(data.kpi.totalViews, 42)
+    assert.equal(data.revenue.daily[0].amount, 2)
+    assert.equal(data.audience.genders[0].label, 'test')
+    assert.doesNotMatch(JSON.stringify(data), /private/)
+    const nested = { note: 'private' }
+    db.snapshots[0].capturedAt = '2026-01-01T12:00:00Z'
+    db.snapshots.push({ ...db.snapshots[0], capturedAt: '2026-01-02T12:00:00Z',
+      title: nested, postType: nested, authorHandle: nested, metrics: { views: 60 } })
+    db.updatedAt = nested
+    db.revenueByPlatform.wechat.daily[0].date = nested
+    db.audienceByPlatform.wechat.netGain30d = nested
+    const malformed = await answerDashboard(msg, sender)
+    assert.equal(malformed.articles[0].title, '')
+    assert.equal(malformed.deltas.movers[0].title, '')
+    assert.equal(malformed.deltas.movers[0].viewsDelta, 18)
+    assert.equal(malformed.deltas.latestRevenueDay.date, '')
+    assert.doesNotMatch(JSON.stringify(malformed), /private/)
+    allowed = false
+    assert.equal(await answerDashboard(msg, sender), null)
+  })
+})
+
+describe('Issue regressions (#5, #6, #7)', () => {
+  it('#5 preserves both platforms on concurrent ingestLocalPayload and syncs overview sequentially', async t => {
+    const { emptyDb, ingestLocalPayload, readLocalDb } = await import('../extension/local-store.js')
+    const { source } = await import('../extension/dashboard-source.js')
+    const previous = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    t.after(() => {
+      if (previous) Object.defineProperty(globalThis, 'chrome', previous)
+      else delete globalThis.chrome
+    })
+
+    for (const order of [['wechat', 'x'], ['x', 'wechat']]) {
+      let backing = emptyDb()
+      backing.notesBySlug = { keep: 'note' }
+      backing.snapshots = [{
+        id: 'existing_1',
+        capturedAt: '2026-01-01T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '100',
+        articleSlug: 'ext:wechat:100',
+        title: 'Existing',
+        publishedAt: '2026-01-01',
+        url: '',
+        metrics: { views: 10 },
+      }]
+
+      globalThis.chrome = {
+        storage: {
+          local: {
+            get: async () => {
+              const snapshot = structuredClone(backing)
+              await new Promise(r => setTimeout(r, 15))
+              return { c7sDb: snapshot }
+            },
+            set: async obj => {
+              backing = structuredClone(obj.c7sDb)
+            },
+          },
+        },
+      }
+
+      const payloads = {
+        wechat: {
+          platform: 'wechat',
+          capturedAt: '2026-01-02T00:00:00.000Z',
+          items: [{ platformArticleId: '200', title: 'WeChat Post', views: 50 }],
+        },
+        x: {
+          platform: 'x',
+          capturedAt: '2026-01-02T00:00:00.000Z',
+          items: [{ platformArticleId: '300', title: 'X Post', views: 80 }],
+        },
+      }
+
+      const [r1, r2] = await Promise.all([
+        ingestLocalPayload(payloads[order[0]]),
+        ingestLocalPayload(payloads[order[1]]),
+      ])
+      assert.equal(r1.ok, true)
+      assert.equal(r2.ok, true)
+      assert.equal(r1.accepted, 1)
+      assert.equal(r2.accepted, 1)
+
+      const db = await readLocalDb()
+      assert.equal(db.notesBySlug.keep, 'note')
+      assert.equal(db.snapshots.length, 3)
+      assert.ok(db.snapshots.some(s => s.platform === 'wechat' && s.platformArticleId === '100'))
+      assert.ok(db.snapshots.some(s => s.platform === 'wechat' && s.platformArticleId === '200'))
+      assert.ok(db.snapshots.some(s => s.platform === 'x' && s.platformArticleId === '300'))
+      assert.equal(db.syncLogs.length, 2)
+      assert.deepEqual(new Set(db.syncLogs.map(l => l.platform)), new Set(['wechat', 'x']))
+    }
+
+    // Verify overview dual sync dispatches sequentially (SYNC_NOW finishes before SYNC_X starts)
+    const events = []
+    globalThis.chrome = {
+      permissions: { contains: async () => true },
+      runtime: {
+        sendMessage: async ({ type }) => {
+          events.push(`start:${type}`)
+          await new Promise(r => setTimeout(r, 10))
+          events.push(`end:${type}`)
+          return { ok: true }
+        },
+      },
+    }
+    const dual = await source.sync('overview', true)
+    assert.equal(dual.refresh, true)
+    assert.deepEqual(events, ['start:SYNC_NOW', 'end:SYNC_NOW', 'start:SYNC_X', 'end:SYNC_X'])
+
+    // Verify WeChat-only sync never triggers X
+    events.length = 0
+    await source.sync('overview', false)
+    assert.deepEqual(events, ['start:SYNC_NOW', 'end:SYNC_NOW'])
+  })
+
+  it('#6 handles malformed revenueByPlatform.total30d without crashing or leaking objects', async () => {
+    const { emptyDb } = await import('../extension/local-store.js')
+    const { summarizeDashboard } = await import('../extension/dashboard-summary.js')
+
+    for (const bad of [{ unexpected: 1 }, null, undefined, Number.NaN, 'invalid', []]) {
+      const db = emptyDb()
+      db.revenueByPlatform.wechat = { enabled: true, total30d: bad, exposureCount: 120 }
+      db.audienceByPlatform.wechat = { totalFollowers: 500, netGain30d: { unexpected: 2 } }
+      const summary = summarizeDashboard(db, 'wechat')
+      assert.equal(summary.kpi.totalRevenue, 0)
+      assert.equal(summary.revenue.total30d, 0)
+      assert.equal(summary.revenue.exposureCount, 120)
+      assert.equal(summary.kpi.totalFollowers, 0)
+      assert.doesNotMatch(JSON.stringify(summary), /unexpected/)
+    }
+
+    const validDb = emptyDb()
+    validDb.revenueByPlatform.wechat = { enabled: true, total30d: 12.345, exposureCount: 99 }
+    const valid = summarizeDashboard(validDb, 'wechat')
+    assert.equal(valid.kpi.totalRevenue, 12.35)
+    assert.equal(valid.revenue.total30d, 12.345)
+  })
+
+  it('#7 captures sync platform before await so mid-sync tab switch cannot fake X access', async () => {
+    const ui = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
+    const match = ui.match(/btnSyncNow\?\.addEventListener\('click', async \(\) => \{[\s\S]*?\n\}\)/)
+    assert.ok(match, 'btnSyncNow click handler must exist')
+
+    let resolveSync
+    const state = { platform: 'wechat', hasXAccess: false }
+    let xAccessGranted = false
+    const syncScope = {
+      hidden: true,
+      classList: { toggle: (cls, force) => { if (cls === 'hidden') syncScope.hidden = Boolean(force) } },
+    }
+    const includeX = { checked: false }
+    const btnSyncNow = { disabled: false, textContent: '立即同步' }
+    const t = zh => zh
+    const $ = sel => (sel === '#syncScope' ? syncScope : sel === '#includeX' ? includeX : null)
+    const source = {
+      hasXAccess: async () => xAccessGranted,
+      sync: () => new Promise(resolve => { resolveSync = resolve }),
+    }
+    const fetchDashboard = async () => {}
+    const alert = () => {}
+
+    const register = new Function('btnSyncNow', 'state', '$', 't', 'source', 'fetchDashboard', 'alert', `
+      let handler;
+      const fakeBtn = {
+        get disabled() { return btnSyncNow.disabled },
+        set disabled(v) { btnSyncNow.disabled = v },
+        get textContent() { return btnSyncNow.textContent },
+        set textContent(v) { btnSyncNow.textContent = v },
+        addEventListener: (_e, fn) => { handler = fn },
+      };
+      ${match[0].replaceAll('btnSyncNow', 'fakeBtn')}
+      return handler;
+    `)
+    const handler = register(btnSyncNow, state, $, t, source, fetchDashboard, alert)
+
+    // Case 1: Start sync on WeChat with X unauthorized, switch to X before completion, then switch to overview
+    const pendingWechat = handler()
+    state.platform = 'x'
+    resolveSync({ refresh: true })
+    await pendingWechat
+    state.platform = 'overview'
+    syncScope.classList.toggle('hidden', state.platform !== 'overview' || !state.hasXAccess)
+    assert.equal(state.hasXAccess, false)
+    assert.equal(syncScope.hidden, true)
+
+    // Case 2: Start sync on X when actually authorized, then switch to overview -> #syncScope becomes visible
+    xAccessGranted = true
+    state.platform = 'x'
+    const pendingX = handler()
+    state.platform = 'overview'
+    resolveSync({ refresh: true })
+    await pendingX
+    assert.equal(state.hasXAccess, true)
+    assert.equal(syncScope.hidden, false)
+    assert.equal(includeX.checked, false)
+  })
+
+  it('#8 serializes cross-instance ingestLocalPayload and saveLocalNote and routes dashboard writes to background', async t => {
+    const storeA = await import('../extension/local-store.js?instance=a')
+    const storeB = await import('../extension/local-store.js?instance=b')
+    const { source } = await import('../extension/dashboard-source.js')
+
+    const prevChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    const prevNavigator = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
+    t.after(() => {
+      if (prevChrome) Object.defineProperty(globalThis, 'chrome', prevChrome)
+      else delete globalThis.chrome
+      if (prevNavigator) Object.defineProperty(globalThis, 'navigator', prevNavigator)
+      else delete globalThis.navigator
+    })
+
+    // Simulate Web Locks API shared across realms/module instances
+    const lockChains = new Map()
+    Object.defineProperty(globalThis, 'navigator', {
+      configurable: true,
+      value: {
+        locks: {
+          request: (name, fn) => {
+            const prev = lockChains.get(name) || Promise.resolve()
+            const next = prev.then(fn, fn)
+            lockChains.set(name, next.catch(() => {}))
+            return next
+          },
+        },
+      },
+    })
+
+    for (const order of [['sync', 'note'], ['note', 'sync']]) {
+      let backing = storeA.emptyDb()
+      backing.snapshots = [{
+        id: 'hist_1',
+        capturedAt: '2026-01-01T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '10',
+        articleSlug: 'ext:wechat:10',
+        title: 'History',
+        publishedAt: '2026-01-01',
+        url: '',
+        metrics: { views: 10 },
+      }]
+      backing.notesBySlug = { 'ext:wechat:10': 'old note' }
+
+      globalThis.chrome = {
+        storage: {
+          local: {
+            get: async () => {
+              const snap = structuredClone(backing)
+              await new Promise(r => setTimeout(r, 15))
+              return { c7sDb: snap }
+            },
+            set: async obj => {
+              backing = structuredClone(obj.c7sDb)
+            },
+          },
+        },
+      }
+
+      const ops = {
+        sync: () => storeA.ingestLocalPayload({
+          platform: 'wechat',
+          capturedAt: '2026-01-02T00:00:00.000Z',
+          items: [{ platformArticleId: '20', title: 'New Synced', views: 50 }],
+        }),
+        note: () => storeB.saveLocalNote({
+          articleSlug: 'ext:wechat:10',
+          note: 'updated note',
+        }),
+      }
+
+      const [r1, r2] = await Promise.all([ops[order[0]](), ops[order[1]]()])
+      assert.equal(r1.ok, true)
+      assert.equal(r2.ok, true)
+
+      const finalDb = await storeA.readLocalDb()
+      assert.equal(finalDb.snapshots.length, 2)
+      assert.ok(finalDb.snapshots.some(s => s.platformArticleId === '10'))
+      assert.ok(finalDb.snapshots.some(s => s.platformArticleId === '20'))
+      assert.equal(finalDb.syncLogs.length, 1)
+      assert.equal(finalDb.notesBySlug['ext:wechat:10'], 'updated note')
+    }
+
+    // Verify dashboard-source routes saveNote & importData through background and surfaces import conflicts
+    const sent = []
+    globalThis.chrome = {
+      runtime: {
+        sendMessage: async msg => {
+          sent.push(msg)
+          if (msg.type === 'IMPORT_BACKUP') {
+            return { ok: false, conflict: true, message: '正在同步数据，请等待同步完成后再导入备份。' }
+          }
+          return { ok: true, articleSlug: msg.articleSlug, note: msg.note }
+        },
+      },
+    }
+    const saved = await source.saveNote({ articleSlug: 'ext:wechat:10', note: 'via bg' })
+    assert.equal(saved.ok, true)
+    assert.equal(sent[0].type, 'SAVE_NOTE')
+    assert.equal(sent[0].articleSlug, 'ext:wechat:10')
+    await assert.rejects(
+      () => source.importData({ snapshots: [] }),
+      /正在同步数据/
+    )
+    assert.equal(sent[1].type, 'IMPORT_BACKUP')
+
+    // Verify background single-writer wiring and sync conflict guard
+    const bg = readFileSync(join(extensionDir, 'background.js'), 'utf8')
+    assert.match(bg, /msg\?\.type === 'SAVE_NOTE'/)
+    assert.match(bg, /msg\?\.type === 'IMPORT_BACKUP'/)
+    assert.match(bg, /if \(activeSyncs > 0\)/)
+    const ds = readFileSync(join(extensionDir, 'dashboard-source.js'), 'utf8')
+    assert.doesNotMatch(ds, /saveLocalNote|importLocalDbBackup/)
   })
 })

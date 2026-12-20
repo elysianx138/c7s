@@ -13,6 +13,8 @@
     "node": ">=22.0.0"
   },
   "scripts": {
+    "build:pages": "node scripts/build-pages.mjs",
+    "build:web": "node scripts/build-web.mjs",
     "test": "node --test tests/c7s.test.mjs",
     "start": "node server/index.mjs",
     "start:bg": "node scripts/start-local.mjs",

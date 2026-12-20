@@ -1,0 +1,24 @@
+html:lang(en) .demo-guide [lang="zh"], html:lang(zh) .demo-guide [lang="en"] { display: none; }
+.demo-guide { color: var(--text); font-size: 14px; }
+section.demo-guide, .demo-steps { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 16px; }
+section.demo-guide { padding: 18px 12px; background: var(--primary-soft); border-bottom: 1px solid var(--border); }
+.demo-guide a { color: var(--text); text-underline-offset: 4px; text-decoration-color: var(--primary); }
+.demo-guide a:hover { text-decoration-thickness: 2px; }
+.demo-guide .btn-primary { background: #067947; border-color: #067947; color: white; font-weight: 600; padding: 9px 20px; }
+dialog.demo-guide { background: var(--surface); border: 1px solid var(--border); border-radius: 15px; padding: 26px; width: min(400px, 92vw); margin: auto; }
+dialog.demo-guide::backdrop { background: rgba(15,23,42,.42); }
+.demo-guide form { float: right; }
+.demo-guide h2 { font-size: 19px; margin: 0 0 18px; }
+.demo-guide ol { padding-left: 22px; line-height: 2.2; }
+.demo-guide p { color: var(--text-muted); margin: 12px 0; }
+@media (max-width: 580px) {
+  section.demo-guide { gap: 10px; }
+  .demo-steps { gap: 6px; font-size: 12px; }
+  .demo-guide .btn-primary { padding: 8px 11px; }
+}
+
+.demo-guide [hidden], .web-connected #btnExportJson, .web-connected .inline-col:has(.inline-note-input) { display:none !important }
+#mcpGuide { width:min(500px,94vw) }
+#mcpGuide .btn-primary { width:100%; margin-top:6px }
+#mcpStatus:empty { display:none }
+#mcpFallback { width:100%; color:inherit; background:var(--surface-subtle); padding:8px; border:1px solid var(--border); border-radius:6px }
