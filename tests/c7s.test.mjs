@@ -2031,4 +2031,14 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.equal(formatZh(sample), sample)
     assert.equal(formatEn(sample), 'Synced: 44 articles (44 with views) + 3 notes + audience · rev ¥10.87')
   })
+
+  it('#30-#32 filters expired X posts, flags pagination failure, and omits failed follower quality fields', () => {
+    const xSrc = readFileSync(join(extensionDir, 'x-adapter.js'), 'utf8')
+    assert.match(xSrc, /if \(cutoffYmd && item\.publishedAt && item\.publishedAt < cutoffYmd\) continue/)
+    assert.match(xSrc, /if \(!res\.ok\) \{\s*paginationFailed = true\s*break/)
+    assert.match(xSrc, /\.\.\.\(overviewFollowerQuality \? \{/)
+    assert.match(xSrc, /partialWarnings\.push\('时间线分页中断'\)/)
+    assert.match(xSrc, /partialWarnings\.push\('深度分析接口失败'\)/)
+    assert.match(xSrc, /partialWarnings\.push\('粉丝质量接口失败'\)/)
+  })
 })

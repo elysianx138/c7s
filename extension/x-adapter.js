@@ -651,6 +651,7 @@ export async function syncX(
   let authorProfile = null
   let cursor = ''
   let expired = false
+  let paginationFailed = false
 
   for (let page = 0; page < maxPages; page++) {
     const variables = {
@@ -668,16 +669,23 @@ export async function syncX(
       expired = true
       break
     }
-    if (!res.ok) break
+    if (!res.ok) {
+      paginationFailed = true
+      break
+    }
 
     const json = await res.json().catch(() => null)
-    if (!json) break
+    if (!json) {
+      paginationFailed = true
+      break
+    }
 
     const parsed = parseTimelineTweets(json, authorProfile?.screenName || '')
     if (!authorProfile && parsed.authorProfile) authorProfile = parsed.authorProfile
 
     let added = 0
     for (const item of parsed.items) {
+      if (cutoffYmd && item.publishedAt && item.publishedAt < cutoffYmd) continue
       if (!timelineMap.has(item.platformArticleId)) {
         timelineMap.set(item.platformArticleId, item)
         added++
@@ -716,7 +724,9 @@ export async function syncX(
 
   // Layer B: best-effort author analytics batch endpoint (unlocked on verified/analytics-enabled accounts)
   let analyticsMap = new Map()
-  let overviewFollowerQuality = { verifiedFollowers: 0, activeFollowers24h: 0 }
+  let analyticsFailed = false
+  let overviewFollowerQuality = null
+  let overviewFailed = false
   if (authorProfile?.isBlueVerified !== false) {
     try {
       const analyticsRes = await fetchGraphqlWithRefresh(
@@ -731,9 +741,17 @@ export async function syncX(
         if (analyticsJson) {
           analyticsMap = parseContentAnalyticsPage(analyticsJson)
         }
+        else {
+          analyticsFailed = true
+        }
+      }
+      else {
+        analyticsFailed = true
       }
     }
-    catch {}
+    catch {
+      analyticsFailed = true
+    }
 
     if (authorProfile?.isBlueVerified) {
       try {
@@ -749,9 +767,17 @@ export async function syncX(
           if (ovJson) {
             overviewFollowerQuality = parseAccountOverviewMetrics(ovJson)
           }
+          else {
+            overviewFailed = true
+          }
+        }
+        else {
+          overviewFailed = true
         }
       }
-      catch {}
+      catch {
+        overviewFailed = true
+      }
     }
   }
 
@@ -774,14 +800,22 @@ export async function syncX(
         following: authorProfile.followingCount,
         isBlueVerified: authorProfile.isBlueVerified,
         totalPosts: authorProfile.statusesCount,
-        verifiedFollowers: overviewFollowerQuality.verifiedFollowers,
-        activeFollowers24h: overviewFollowerQuality.activeFollowers24h,
+        ...(overviewFollowerQuality ? {
+          verifiedFollowers: overviewFollowerQuality.verifiedFollowers,
+          activeFollowers24h: overviewFollowerQuality.activeFollowers24h,
+        } : {}),
         netGain30d: 0,
         genders: [],
         ages: [],
         provinces: [],
       }
     : undefined
+
+  const partialWarnings = []
+  if (paginationFailed) partialWarnings.push('时间线分页中断')
+  if (analyticsFailed) partialWarnings.push('深度分析接口失败')
+  if (overviewFailed) partialWarnings.push('粉丝质量接口失败')
+  const isPartial = partialWarnings.length > 0
 
   const payload = {
     platform: 'x',
@@ -804,13 +838,15 @@ export async function syncX(
   catch {}
 
   const hasDeepMetrics = analyticsMap.size > 0
+  const partialStr = isPartial ? `（部分失败：${partialWarnings.join('、')}）` : ''
   const status = {
     ok: true,
+    partial: isPartial,
     at: new Date().toISOString(),
     source,
     accepted: localResult.accepted,
     hasAnalyticsMetrics: hasDeepMetrics,
-    message: `𝕏 同步成功：${localResult.accepted} 条原创帖${hasDeepMetrics ? '（含展开/主页/涨粉深度指标）' : ''}`,
+    message: `𝕏 ${isPartial ? '部分同步' : '同步成功'}：${localResult.accepted} 条原创帖${hasDeepMetrics ? '（含展开/主页/涨粉深度指标）' : ''}${partialStr}`,
   }
   await chrome.storage.local.set({ lastSyncX: status })
   chrome.runtime.sendMessage({ type: 'C7S_DATA_UPDATED', at: status.at, platform: 'x' }).catch(() => {})
