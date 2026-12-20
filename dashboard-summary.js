@@ -265,10 +265,22 @@ export function summarizeDashboard(db, platform) {
   }
 
   const activePlatform = platform === 'all' ? 'wechat' : platform
-  const audience = db.audienceByPlatform[activePlatform] || null
-  const revenue = db.revenueByPlatform[activePlatform] || null
-  if (audience && audience.netGain30d && kpi.totalFollowers === 0) kpi.totalFollowers = audience.netGain30d
-  if (revenue && revenue.total30d && kpi.totalRevenue === 0) kpi.totalRevenue = Number(revenue.total30d.toFixed(2))
+  const rawAudience = db.audienceByPlatform[activePlatform]
+  const netGain30d = typeof rawAudience?.netGain30d === 'number' && Number.isFinite(rawAudience.netGain30d)
+    ? rawAudience.netGain30d
+    : 0
+  const audience = rawAudience && typeof rawAudience === 'object' && !Array.isArray(rawAudience)
+    ? { ...rawAudience, netGain30d }
+    : null
+  const rawRevenue = db.revenueByPlatform[activePlatform]
+  const revenueTotal30d = typeof rawRevenue?.total30d === 'number' && Number.isFinite(rawRevenue.total30d)
+    ? rawRevenue.total30d
+    : 0
+  const revenue = rawRevenue && typeof rawRevenue === 'object' && !Array.isArray(rawRevenue)
+    ? { ...rawRevenue, total30d: revenueTotal30d }
+    : null
+  if (audience && netGain30d && kpi.totalFollowers === 0) kpi.totalFollowers = netGain30d
+  if (revenue && revenueTotal30d && kpi.totalRevenue === 0) kpi.totalRevenue = Number(revenueTotal30d.toFixed(2))
 
   const dayBucket = new Map()
   for (const snap of filteredSnaps) {

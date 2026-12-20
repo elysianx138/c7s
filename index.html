@@ -1,10 +1,10 @@
 <!doctype html>
 <html lang="zh-CN">
-<head>
+<head><meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; base-uri 'none'; form-action 'none'">
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>c7s · 创作者本地数据看板</title>
-  <link rel="stylesheet" href="styles.css" />
+  <link rel="stylesheet" href="styles.css?v=8746e0ead7f1" />
 </head>
 <body>
   <header class="topbar">
@@ -44,6 +44,7 @@
           <div class="sync-log-list" id="syncLogs"></div>
         </div>
       </div>
+      <button class="btn btn-ghost" id="btnMcp">MCP</button>
       <button class="btn btn-ghost" id="btnCopyAi" title="一键复制全量结构化上下文，直接粘贴给 DeepSeek / ChatGPT / Claude（替代截 5 张图）">复制给 AI</button>
       <div class="sync-popover-wrap">
         <button class="btn btn-ghost" id="btnExport" title="导出本地数据或复盘卡片">数据 ▾</button>
@@ -58,14 +59,46 @@
       </div>
       <button class="btn btn-icon" id="btnPrivacy" title="隐私/录屏模式（隐藏敏感金额与粉丝数）">👁</button>
       <button class="btn btn-ghost" id="btnLang" title="Switch Language / 切换中英文">EN</button>
+      <label id="syncScope" class="hidden"><input type="checkbox" id="includeX"> <span id="includeXLabel">同时同步 X</span></label>
       <button class="btn btn-primary hidden" id="btnSyncNow">立即同步</button>
       <a class="btn btn-ghost" id="btnPlatformLink" href="https://mp.weixin.qq.com/" target="_blank" rel="noreferrer">公众号后台</a>
       <button class="btn btn-icon" id="btnTheme" title="切换浅色/暗色">◐</button>
     </div>
-  </header>
-  <aside class="demo-notice">当前为示例数据，刷新后重置。查看真实数据请点击插件 → 打开数据看板。
-    <a href="https://github.com/elysianx138/c7s#readme" target="_blank" rel="noreferrer">安装说明 ↗</a>
-  </aside>
+  </header><section class="demo-guide hidden">
+  <strong><span lang="zh">查看我的数据</span><span lang="en">See my data</span></strong>
+  <div class="demo-steps">
+    <a href="https://microsoftedge.microsoft.com/addons/search/c7s?hl=zh-CN" target="_blank" rel="noreferrer"><span lang="zh">① 安装 c7s</span><span lang="en">① Install c7s</span> ↗</a>
+    <span aria-hidden="true">→</span>
+    <a id="demoLogin" target="_blank" rel="noreferrer"></a>
+    <span aria-hidden="true">→</span>
+    <button class="btn" id="connectOnly"><span lang="zh">已有数据？连接</span><span lang="en">Connect existing data</span></button>
+    <button class="btn btn-primary" id="demoSync" aria-haspopup="dialog"><span lang="zh">立即同步</span><span lang="en">Sync Now</span></button>
+  </div>
+</section>
+<dialog id="syncGuide" class="demo-guide" aria-labelledby="guideTitle">
+  <form method="dialog"><button class="btn" aria-label="关闭 / Close">×</button></form>
+  <h2 id="guideTitle"><span lang="zh">未连接到 c7s</span><span lang="en">Could not connect to c7s</span></h2>
+  <ol>
+    <li><span lang="zh">在浏览器工具栏点「扩展」→ c7s</span><span lang="en">Toolbar → Extensions → c7s</span></li>
+    <li><span lang="zh">点击「打开数据看板」</span><span lang="en">Click 打开数据看板 (Open dashboard)</span></li>
+    <li id="guidePlatform"></li>
+  </ol>
+  <p><span lang="zh">开发者模式？先刷新扩展，再重试。</span><span lang="en">Reload the unpacked extension and retry.</span></p>
+  <a href="https://microsoftedge.microsoft.com/addons/search/c7s?hl=zh-CN" target="_blank" rel="noreferrer"><span lang="zh">去 Edge 商店安装 c7s ↗</span><span lang="en">Install c7s from Edge Add-ons ↗</span></a>
+</dialog>
+
+<dialog id="mcpGuide" class="demo-guide" aria-labelledby="mcpTitle">
+  <form method="dialog"><button class="btn" aria-label="关闭 / Close">×</button></form>
+  <h2 id="mcpTitle"><span lang="zh">让 AI 配置 MCP</span><span lang="en">Set up MCP with AI</span></h2>
+  <p lang="zh">把指令发给能操作本机的 AI 助手，如 Codex 或 Claude Code。</p>
+  <p lang="en">Paste the instructions into a local coding agent such as Codex or Claude Code.</p>
+  <button class="btn btn-primary" id="mcpCopy"><span lang="zh">复制给 AI 配置</span><span lang="en">Copy setup prompt</span></button>
+  <p role="status" id="mcpStatus"></p>
+  <textarea id="mcpFallback" aria-label="AI 配置指令 / Setup prompt" readonly hidden rows="6"></textarea>
+  <p lang="zh">连接后试着问「最近哪些老文章又有了阅读？」</p>
+  <p lang="en">Once connected, ask which older posts are gaining views.</p>
+</dialog>
+
 
   <section class="container hidden" id="overviewSection"></section>
 
@@ -309,6 +342,6 @@
 
   <div class="tooltip hidden" id="chartTooltip"></div>
 
-  <script type="module" src="app.js"></script>
+  <script type="module" src="app.js?v=8746e0ead7f1"></script>
 </body>
 </html>
