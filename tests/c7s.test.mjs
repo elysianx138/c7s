@@ -2179,6 +2179,23 @@ describe('Issue regressions (#5, #6, #7)', () => {
     })
     assert.deepEqual(ambRes.matchedSlugs, ['ext:x:201', 'ext:x:202'])
 
+    // #55: postToMirror attaches Authorization: Bearer when token is configured and surfaces 401/403 warnings
+    const { postToMirror } = await import('../extension/mirror-client.js')
+    const fail401 = await postToMirror(`http://127.0.0.1:${port}`, { platform: 'wechat', items: [] }, '')
+    assert.equal(fail401.ok, false)
+    assert.equal(fail401.status, 401)
+    assert.match(fail401.warning, /HTTP 401/)
+    const okIngest = await postToMirror(
+      `http://127.0.0.1:${port}`,
+      { platform: 'wechat', items: [{ platformArticleId: '551', title: 'Mirror Auth Test', views: 7 }] },
+      'secret-mirror-token',
+    )
+    assert.equal(okIngest.ok, true)
+    assert.equal(okIngest.warning, '')
+    for (const file of ['background.js', 'x-adapter.js', 'channels-adapter.js']) {
+      assert.match(readFileSync(join(extensionDir, file), 'utf8'), /postToMirror\(/)
+    }
+
     // #35: MCP save_article_note rejects missing note instead of clearing existing note
     const mcpData = join(tmpDir, 'mcp-metrics.json')
     const mcpStore = new AnalyticsStore({ articlesDir, dataFile: mcpData })

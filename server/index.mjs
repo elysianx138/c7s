@@ -227,5 +227,9 @@ const server = createServer(async (req, res) => {
 })
 
 server.listen(port, host, () => {
-  console.log(`[analytics-hub] running at http://${host}:${port}/`)
+  const authMode = mirrorToken ? 'bearer-token enabled' : 'no token (set C7S_MIRROR_TOKEN to require Bearer auth)'
+  const extMode = allowedExtensionOrigins.size > 0
+    ? `allowed extensions: ${[...allowedExtensionOrigins].join(', ')}`
+    : 'no extension origins allowed (set C7S_ALLOWED_ORIGINS=chrome-extension://<id>)'
+  console.log(`[analytics-hub] running at http://${host}:${port}/ (${authMode}; ${extMode})`)
 })
