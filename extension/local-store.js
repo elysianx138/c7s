@@ -294,6 +294,9 @@ export function saveLocalNote({ articleSlug, note }) {
     const cleaned = String(note || '').trim().slice(0, 500)
     if (cleaned) db.notesBySlug[slug] = cleaned
     else delete db.notesBySlug[slug]
+    if (/^ext:(wechat|wechat_note):\d+$/.test(slug)) {
+      delete db.notesBySlug[`${slug}_1`]
+    }
     await writeLocalDb(db)
     return { ok: true, articleSlug: slug, note: cleaned }
   })
@@ -320,8 +323,17 @@ function validateBackupSnapshot(s, index) {
   if (s.articleSlug !== undefined && typeof s.articleSlug !== 'string') {
     throw new Error(`无效备份：第 ${index + 1} 条快照的 articleSlug 无效`)
   }
-  if (s.platformArticleId !== undefined && typeof s.platformArticleId !== 'string' && typeof s.platformArticleId !== 'number') {
+  if (s.platformArticleId !== undefined && (
+    (typeof s.platformArticleId !== 'string' && typeof s.platformArticleId !== 'number')
+    || (typeof s.platformArticleId === 'number' && !Number.isFinite(s.platformArticleId))
+  )) {
     throw new Error(`无效备份：第 ${index + 1} 条快照的 platformArticleId 无效`)
+  }
+  const hasSlug = typeof s.articleSlug === 'string' && s.articleSlug.trim().length > 0
+  const hasPid = (typeof s.platformArticleId === 'string' && s.platformArticleId.trim().length > 0)
+    || (typeof s.platformArticleId === 'number' && Number.isFinite(s.platformArticleId))
+  if (!hasSlug && !hasPid) {
+    throw new Error(`无效备份：第 ${index + 1} 条快照缺少文章身份（articleSlug 或 platformArticleId）`)
   }
 }
 
@@ -356,9 +368,12 @@ export function importLocalDbBackup(rawJson) {
     const snapshots = rawJson.snapshots.map((s) => {
       const platform = String(s.platform || 'wechat').trim()
       const pid = normalizePlatformArticleId(platform, s.platformArticleId)
-      const slug = ((platform === 'wechat' || platform === 'wechat_note') && /^ext:(wechat|wechat_note):\d+_1$/.test(String(s.articleSlug || '')))
-        ? String(s.articleSlug).slice(0, -2)
-        : s.articleSlug
+      const rawSlug = typeof s.articleSlug === 'string' ? s.articleSlug.trim() : ''
+      const slug = rawSlug
+        ? (((platform === 'wechat' || platform === 'wechat_note') && /^ext:(wechat|wechat_note):\d+_1$/.test(rawSlug))
+            ? rawSlug.slice(0, -2)
+            : rawSlug)
+        : `ext:${platform}:${pid}`
       return { ...s, platform, platformArticleId: pid, articleSlug: slug }
     })
 

@@ -67,7 +67,7 @@ export function summarizeDashboard(db, platform) {
         imageCount: 0,
         updatedAt: snap.capturedAt,
         note: db.notesBySlug?.[snap.articleSlug]
-          || (/^ext:wechat:\d+$/.test(snap.articleSlug) ? db.notesBySlug?.[`${snap.articleSlug}_1`] : '')
+          || (/^ext:(wechat|wechat_note):\d+$/.test(snap.articleSlug) ? db.notesBySlug?.[`${snap.articleSlug}_1`] : '')
           || '',
         postType: snap.postType || '',
         authorHandle: snap.authorHandle || '',

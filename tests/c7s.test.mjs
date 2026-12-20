@@ -2084,6 +2084,56 @@ describe('Issue regressions (#5, #6, #7)', () => {
       const afterDb = await readLocalDb()
       assert.equal(afterDb.snapshots.length, 1)
       assert.equal(afterDb.snapshots[0].platformArticleId, '42')
+
+      // #49: snapshots missing both articleSlug and platformArticleId must reject and preserve existing DB
+      await assert.rejects(
+        () => importLocalDbBackup({
+          snapshots: [
+            { platform: 'wechat', title: 'No ID 1', capturedAt: '2026-12-20T00:00:00.000Z', metrics: { views: 10 } },
+            { platform: 'wechat', articleSlug: '   ', title: 'No ID 2', capturedAt: '2026-12-20T00:00:00.000Z', metrics: { views: 20 } },
+          ],
+        }),
+        /文章身份/,
+      )
+      assert.equal((await readLocalDb()).snapshots.length, 1)
+
+      // #49: missing articleSlug with valid platformArticleId recovers canonical slug
+      await importLocalDbBackup({
+        snapshots: [
+          { platform: 'wechat', platformArticleId: '77_1', title: 'Recovered', capturedAt: '2026-12-20T00:00:00.000Z', metrics: { views: 55 } },
+        ],
+      })
+      const recoveredDb = await readLocalDb()
+      assert.equal(recoveredDb.snapshots[0].articleSlug, 'ext:wechat:77')
+      assert.equal(recoveredDb.snapshots[0].platformArticleId, '77')
+
+      // #50: editing/deleting canonical slug note must clear legacy _1 key so old memo does not resurrect
+      const { saveLocalNote } = await import('../extension/local-store.js')
+      mem.c7sDb = {
+        ...recoveredDb,
+        snapshots: [{
+          platform: 'wechat',
+          platformArticleId: '42',
+          articleSlug: 'ext:wechat:42',
+          title: 'Canonical Post',
+          capturedAt: '2026-12-20T00:00:00.000Z',
+          metrics: { views: 120 },
+        }],
+        notesBySlug: { 'ext:wechat:42_1': 'legacy memo' },
+      }
+      assert.equal((await getLocalDashboardSummary({ platform: 'wechat' })).articles[0].note, 'legacy memo')
+
+      await saveLocalNote({ articleSlug: 'ext:wechat:42', note: 'new memo' })
+      let noteDb = await readLocalDb()
+      assert.equal(noteDb.notesBySlug['ext:wechat:42'], 'new memo')
+      assert.equal(noteDb.notesBySlug['ext:wechat:42_1'], undefined)
+
+      mem.c7sDb.notesBySlug['ext:wechat:42_1'] = 'resurrect test'
+      await saveLocalNote({ articleSlug: 'ext:wechat:42', note: '' })
+      noteDb = await readLocalDb()
+      assert.equal(noteDb.notesBySlug['ext:wechat:42'], undefined)
+      assert.equal(noteDb.notesBySlug['ext:wechat:42_1'], undefined)
+      assert.equal((await getLocalDashboardSummary({ platform: 'wechat' })).articles[0].note, '')
     }
     finally {
       globalThis.chrome = prevChrome
