@@ -111,13 +111,21 @@ export function ingestLocalPayload(payload) {
       const aud = {
         capturedAt,
         source,
-        totalFollowers: toNumber(payload.audience.totalFollowers),
+        totalFollowers: payload.audience.totalFollowers !== undefined
+          ? toNumber(payload.audience.totalFollowers)
+          : toNumber(prevAud?.totalFollowers),
         netGain30d: payload.audience.netGain30d !== undefined
           ? Number(payload.audience.netGain30d || 0)
           : Number(prevAud?.netGain30d || 0),
-        genders: Array.isArray(payload.audience.genders) ? payload.audience.genders : [],
-        ages: Array.isArray(payload.audience.ages) ? payload.audience.ages : [],
-        provinces: Array.isArray(payload.audience.provinces) ? payload.audience.provinces : [],
+        genders: Array.isArray(payload.audience.genders)
+          ? payload.audience.genders
+          : (Array.isArray(prevAud?.genders) ? prevAud.genders : []),
+        ages: Array.isArray(payload.audience.ages)
+          ? payload.audience.ages
+          : (Array.isArray(prevAud?.ages) ? prevAud.ages : []),
+        provinces: Array.isArray(payload.audience.provinces)
+          ? payload.audience.provinces
+          : (Array.isArray(prevAud?.provinces) ? prevAud.provinces : []),
       }
       if (payload.audience.handle) aud.handle = String(payload.audience.handle)
       if (payload.audience.following !== undefined) aud.following = toNumber(payload.audience.following)
@@ -294,31 +302,112 @@ export function saveLocalNote({ articleSlug, note }) {
     const cleaned = String(note || '').trim().slice(0, 500)
     if (cleaned) db.notesBySlug[slug] = cleaned
     else delete db.notesBySlug[slug]
+    if (/^ext:(wechat|wechat_note):\d+$/.test(slug)) {
+      delete db.notesBySlug[`${slug}_1`]
+    }
     await writeLocalDb(db)
     return { ok: true, articleSlug: slug, note: cleaned }
   })
 }
 
+function isPlainObject(v) {
+  return Boolean(v) && typeof v === 'object' && !Array.isArray(v)
+}
+
+function validateBackupSnapshot(s, index) {
+  if (!isPlainObject(s)) {
+    throw new Error(`无效备份：第 ${index + 1} 条快照不是对象`)
+  }
+  const platform = s.platform === undefined ? 'wechat' : s.platform
+  if (typeof platform !== 'string' || !platform.trim()) {
+    throw new Error(`无效备份：第 ${index + 1} 条快照缺少有效的 platform`)
+  }
+  if (typeof s.capturedAt !== 'string' || !s.capturedAt.trim()) {
+    throw new Error(`无效备份：第 ${index + 1} 条快照缺少有效的 capturedAt`)
+  }
+  if (!isPlainObject(s.metrics)) {
+    throw new Error(`无效备份：第 ${index + 1} 条快照的 metrics 必须为对象`)
+  }
+  if (s.articleSlug !== undefined && typeof s.articleSlug !== 'string') {
+    throw new Error(`无效备份：第 ${index + 1} 条快照的 articleSlug 无效`)
+  }
+  if (s.platformArticleId !== undefined && (
+    (typeof s.platformArticleId !== 'string' && typeof s.platformArticleId !== 'number')
+    || (typeof s.platformArticleId === 'number' && !Number.isFinite(s.platformArticleId))
+  )) {
+    throw new Error(`无效备份：第 ${index + 1} 条快照的 platformArticleId 无效`)
+  }
+  const hasSlug = typeof s.articleSlug === 'string' && s.articleSlug.trim().length > 0
+  const hasPid = (typeof s.platformArticleId === 'string' && s.platformArticleId.trim().length > 0)
+    || (typeof s.platformArticleId === 'number' && Number.isFinite(s.platformArticleId))
+  if (!hasSlug && !hasPid) {
+    throw new Error(`无效备份：第 ${index + 1} 条快照缺少文章身份（articleSlug 或 platformArticleId）`)
+  }
+}
+
 export function importLocalDbBackup(rawJson) {
-  if (!rawJson || typeof rawJson !== 'object' || !Array.isArray(rawJson.snapshots)) {
+  if (!isPlainObject(rawJson) || !Array.isArray(rawJson.snapshots)) {
     return Promise.reject(new Error('无效的 c7s 备份 JSON（缺少 snapshots 数组）'))
   }
+  try {
+    for (let i = 0; i < rawJson.snapshots.length; i++) {
+      validateBackupSnapshot(rawJson.snapshots[i], i)
+    }
+  }
+  catch (err) {
+    return Promise.reject(err)
+  }
+
   return withDbLock(async () => {
+    const rawBindings = isPlainObject(rawJson.bindings) ? rawJson.bindings : {}
+    const rawNotes = isPlainObject(rawJson.notesBySlug) ? rawJson.notesBySlug : {}
+    const bindings = {}
+    for (const [k, v] of Object.entries(rawBindings)) {
+      const m = k.match(/^(wechat|wechat_note):(\d+)_1$/)
+      if (m) {
+        const nextKey = `${m[1]}:${m[2]}`
+        if (!bindings[nextKey] && !rawBindings[nextKey]) bindings[nextKey] = v
+      }
+      else {
+        bindings[k] = v
+      }
+    }
+
+    const snapshots = rawJson.snapshots.map((s) => {
+      const platform = String(s.platform || 'wechat').trim()
+      const pid = normalizePlatformArticleId(platform, s.platformArticleId)
+      const rawSlug = typeof s.articleSlug === 'string' ? s.articleSlug.trim() : ''
+      const slug = rawSlug
+        ? (((platform === 'wechat' || platform === 'wechat_note') && /^ext:(wechat|wechat_note):\d+_1$/.test(rawSlug))
+            ? rawSlug.slice(0, -2)
+            : rawSlug)
+        : `ext:${platform}:${pid}`
+      return { ...s, platform, platformArticleId: pid, articleSlug: slug }
+    })
+
+    const stillReferenced = new Set([
+      ...snapshots.map(s => s.articleSlug).filter(Boolean),
+      ...Object.values(bindings).filter(Boolean),
+    ])
+    const notesBySlug = { ...rawNotes }
+    for (const [k, v] of Object.entries(rawNotes)) {
+      if (!/^ext:(wechat|wechat_note):\d+_1$/.test(k)) continue
+      const nextKey = k.slice(0, -2)
+      if (!notesBySlug[nextKey]) {
+        notesBySlug[nextKey] = v
+        if (!stillReferenced.has(k)) delete notesBySlug[k]
+      }
+    }
+
     const next = {
       ...emptyDb(),
       ...rawJson,
       syncLogs: Array.isArray(rawJson.syncLogs) ? rawJson.syncLogs.slice(0, 100) : [],
-      bindings: rawJson.bindings && typeof rawJson.bindings === 'object' ? rawJson.bindings : {},
-      notesBySlug: rawJson.notesBySlug && typeof rawJson.notesBySlug === 'object' ? rawJson.notesBySlug : {},
-      audienceByPlatform: rawJson.audienceByPlatform && typeof rawJson.audienceByPlatform === 'object' ? rawJson.audienceByPlatform : {},
-      revenueByPlatform: rawJson.revenueByPlatform && typeof rawJson.revenueByPlatform === 'object' ? rawJson.revenueByPlatform : {},
-      snapshots: rawJson.snapshots.map((s) => {
-        const pid = normalizePlatformArticleId(s.platform || 'wechat', s.platformArticleId)
-        const slug = (s.platform === 'wechat' && /^ext:wechat:\d+_1$/.test(String(s.articleSlug || '')))
-          ? String(s.articleSlug).slice(0, -2)
-          : s.articleSlug
-        return { ...s, platformArticleId: pid, articleSlug: slug }
-      }),
+      bindings,
+      notesBySlug,
+      audienceByPlatform: isPlainObject(rawJson.audienceByPlatform) ? rawJson.audienceByPlatform : {},
+      revenueByPlatform: isPlainObject(rawJson.revenueByPlatform) ? rawJson.revenueByPlatform : {},
+      snapshots,
     }
     await writeLocalDb(next)
     return { ok: true, snapshots: next.snapshots.length }

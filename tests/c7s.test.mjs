@@ -2053,4 +2053,251 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.match(bgSrc, /\.\.\.\(audience \? \{ audience \} : \{\}\)/)
     assert.match(bgSrc, /\.\.\.\(revenue \? \{ revenue \} : \{\}\)/)
   })
+
+  it('#51 preserves omitted audience fields in both stores while allowing explicit zero updates', async () => {
+    const { ingestLocalPayload, readLocalDb } = await import('../extension/local-store.js')
+    const prevChrome = globalThis.chrome
+    const mem = {}
+    globalThis.chrome = {
+      storage: {
+        local: {
+          async get(keys) {
+            if (typeof keys === 'string') return { [keys]: mem[keys] }
+            return { ...mem }
+          },
+          async set(obj) { Object.assign(mem, obj) },
+        },
+      },
+    }
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-aud-'))
+    const store = new AnalyticsStore({
+      dataFile: join(tmpDir, 'metrics.json'),
+      articlesDir: join(tmpDir, 'articles'),
+    })
+    try {
+      const baseAud = {
+        totalFollowers: 1000,
+        netGain30d: 50,
+        genders: [{ label: '男', ratio: 60 }],
+        ages: [{ label: '26-35', ratio: 50 }],
+        provinces: [{ label: '广东', ratio: 20 }],
+      }
+      await ingestLocalPayload({ platform: 'wechat', audience: baseAud })
+      store.ingest({ platform: 'wechat', audience: baseAud })
+
+      // Growth failed, attr succeeded (follower fields omitted)
+      const attrOnly = {
+        genders: [{ label: '女', ratio: 55 }],
+        ages: [{ label: '18-25', ratio: 40 }],
+        provinces: [{ label: '上海', ratio: 25 }],
+      }
+      await ingestLocalPayload({ platform: 'wechat', audience: attrOnly })
+      store.ingest({ platform: 'wechat', audience: attrOnly })
+      for (const aud of [(await readLocalDb()).audienceByPlatform.wechat, store.readDb().audienceByPlatform.wechat]) {
+        assert.equal(aud.totalFollowers, 1000)
+        assert.equal(aud.netGain30d, 50)
+        assert.deepEqual(aud.genders, attrOnly.genders)
+        assert.deepEqual(aud.ages, attrOnly.ages)
+        assert.deepEqual(aud.provinces, attrOnly.provinces)
+      }
+
+      // Attr failed, growth succeeded (demographics omitted)
+      const growthOnly = { totalFollowers: 1200, netGain30d: 80 }
+      await ingestLocalPayload({ platform: 'wechat', audience: growthOnly })
+      store.ingest({ platform: 'wechat', audience: growthOnly })
+      for (const aud of [(await readLocalDb()).audienceByPlatform.wechat, store.readDb().audienceByPlatform.wechat]) {
+        assert.equal(aud.totalFollowers, 1200)
+        assert.equal(aud.netGain30d, 80)
+        assert.deepEqual(aud.genders, attrOnly.genders)
+        assert.deepEqual(aud.ages, attrOnly.ages)
+        assert.deepEqual(aud.provinces, attrOnly.provinces)
+      }
+
+      // Explicit zero update must still apply
+      await ingestLocalPayload({ platform: 'wechat', audience: { totalFollowers: 0, netGain30d: 0 } })
+      store.ingest({ platform: 'wechat', audience: { totalFollowers: 0, netGain30d: 0 } })
+      for (const aud of [(await readLocalDb()).audienceByPlatform.wechat, store.readDb().audienceByPlatform.wechat]) {
+        assert.equal(aud.totalFollowers, 0)
+        assert.equal(aud.netGain30d, 0)
+        assert.deepEqual(aud.genders, attrOnly.genders)
+      }
+    }
+    finally {
+      globalThis.chrome = prevChrome
+      rmSync(tmpDir, { recursive: true, force: true })
+    }
+  })
+
+  it('#52 surfaces partial WeChat sync warnings in both single-platform and overview sync', async () => {
+    const { source } = await import('../extension/dashboard-source.js')
+    const prevChrome = globalThis.chrome
+    let nextResponses = {}
+    globalThis.chrome = {
+      permissions: { contains: async () => true, request: async () => true },
+      runtime: {
+        sendMessage: async msg => nextResponses[msg.type] || { ok: true },
+        onMessage: { addListener: () => {} },
+      },
+    }
+    try {
+      nextResponses = {
+        SYNC_NOW: { ok: true, partial: true, message: '部分同步：10 篇长文（部分失败：群发列表分页中断）' },
+        SYNC_X: { ok: true },
+      }
+      const single = await source.sync('wechat')
+      assert.equal(single.refresh, true)
+      assert.match(single.message, /部分同步/)
+
+      const overview = await source.sync('overview', true)
+      assert.equal(overview.refresh, true)
+      assert.match(overview.message, /公众号.*部分同步/)
+      assert.match(overview.message, /X同步成功/)
+    }
+    finally {
+      globalThis.chrome = prevChrome
+    }
+  })
+
+  it('#29,#33 validates imported backup snapshots and migrates legacy _1 notes/bindings', async () => {
+    const { importLocalDbBackup, getLocalDashboardSummary, readLocalDb } = await import('../extension/local-store.js')
+    const prevChrome = globalThis.chrome
+    const mem = {}
+    globalThis.chrome = {
+      storage: {
+        local: {
+          async get(keys) {
+            if (typeof keys === 'string') return { [keys]: mem[keys] }
+            return { ...mem }
+          },
+          async set(obj) { Object.assign(mem, obj) },
+        },
+      },
+    }
+    try {
+      await importLocalDbBackup({
+        snapshots: [{
+          platform: 'wechat',
+          platformArticleId: '42_1',
+          articleSlug: 'ext:wechat:42_1',
+          title: 'Legacy Single Post',
+          capturedAt: '2026-12-19T00:00:00.000Z',
+          metrics: { views: 100 },
+        }],
+        bindings: { 'wechat:42_1': 'custom-slug' },
+        notesBySlug: { 'ext:wechat:42_1': 'old memo' },
+      })
+      const db = await readLocalDb()
+      assert.equal(db.bindings['wechat:42'], 'custom-slug')
+      assert.equal(db.bindings['wechat:42_1'], undefined)
+      assert.equal(db.notesBySlug['ext:wechat:42'], 'old memo')
+      const summary = await getLocalDashboardSummary({ platform: 'wechat' })
+      assert.equal(summary.articles[0].note, 'old memo')
+
+      // #29: invalid snapshot (metrics: null) must reject and preserve existing DB
+      await assert.rejects(
+        () => importLocalDbBackup({
+          snapshots: [{
+            platform: 'wechat',
+            platformArticleId: '99',
+            articleSlug: 'ext:wechat:99',
+            title: 'Bad',
+            capturedAt: '2026-12-20T00:00:00.000Z',
+            metrics: null,
+          }],
+        }),
+        /metrics/,
+      )
+      const afterDb = await readLocalDb()
+      assert.equal(afterDb.snapshots.length, 1)
+      assert.equal(afterDb.snapshots[0].platformArticleId, '42')
+
+      // #49: snapshots missing both articleSlug and platformArticleId must reject and preserve existing DB
+      await assert.rejects(
+        () => importLocalDbBackup({
+          snapshots: [
+            { platform: 'wechat', title: 'No ID 1', capturedAt: '2026-12-20T00:00:00.000Z', metrics: { views: 10 } },
+            { platform: 'wechat', articleSlug: '   ', title: 'No ID 2', capturedAt: '2026-12-20T00:00:00.000Z', metrics: { views: 20 } },
+          ],
+        }),
+        /文章身份/,
+      )
+      assert.equal((await readLocalDb()).snapshots.length, 1)
+
+      // #49: missing articleSlug with valid platformArticleId recovers canonical slug
+      await importLocalDbBackup({
+        snapshots: [
+          { platform: 'wechat', platformArticleId: '77_1', title: 'Recovered', capturedAt: '2026-12-20T00:00:00.000Z', metrics: { views: 55 } },
+        ],
+      })
+      const recoveredDb = await readLocalDb()
+      assert.equal(recoveredDb.snapshots[0].articleSlug, 'ext:wechat:77')
+      assert.equal(recoveredDb.snapshots[0].platformArticleId, '77')
+
+      // #50: editing/deleting canonical slug note must clear legacy _1 key so old memo does not resurrect
+      const { saveLocalNote } = await import('../extension/local-store.js')
+      mem.c7sDb = {
+        ...recoveredDb,
+        snapshots: [{
+          platform: 'wechat',
+          platformArticleId: '42',
+          articleSlug: 'ext:wechat:42',
+          title: 'Canonical Post',
+          capturedAt: '2026-12-20T00:00:00.000Z',
+          metrics: { views: 120 },
+        }],
+        notesBySlug: { 'ext:wechat:42_1': 'legacy memo' },
+      }
+      assert.equal((await getLocalDashboardSummary({ platform: 'wechat' })).articles[0].note, 'legacy memo')
+
+      await saveLocalNote({ articleSlug: 'ext:wechat:42', note: 'new memo' })
+      let noteDb = await readLocalDb()
+      assert.equal(noteDb.notesBySlug['ext:wechat:42'], 'new memo')
+      assert.equal(noteDb.notesBySlug['ext:wechat:42_1'], undefined)
+
+      mem.c7sDb.notesBySlug['ext:wechat:42_1'] = 'resurrect test'
+      await saveLocalNote({ articleSlug: 'ext:wechat:42', note: '' })
+      noteDb = await readLocalDb()
+      assert.equal(noteDb.notesBySlug['ext:wechat:42'], undefined)
+      assert.equal(noteDb.notesBySlug['ext:wechat:42_1'], undefined)
+      assert.equal((await getLocalDashboardSummary({ platform: 'wechat' })).articles[0].note, '')
+    }
+    finally {
+      globalThis.chrome = prevChrome
+    }
+  })
+
+  it('#36-#37 ignores stale dashboard fetches on rapid switch and escapes sync log HTML', async () => {
+    const dashSrc = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
+    assert.match(dashSrc, /if \(reqId !== dashboardFetchSeq \|\| state\.platform !== reqPlatform\) return/)
+    assert.match(dashSrc, /badge-\$\{escapeHtml\(String\(log\.platform \|\| ''\)\)\}/)
+    assert.match(dashSrc, /escapeHtml\(sourceLabel\[log\.source\] \|\| String\(log\.source \|\| ''\)\)/)
+    assert.match(dashSrc, /escapeHtml\(fmtTime\(log\.capturedAt\)\)/)
+
+    // Verify out-of-order fetch responses cannot overwrite the active platform
+    const fnMatch = dashSrc.match(/let dashboardFetchSeq = 0\n\nasync function fetchDashboard[\s\S]*?\n\}/)
+    assert.ok(fnMatch)
+    let resolveWx
+    let resolveX
+    const rendered = []
+    const state = { platform: 'wechat', lastSignature: '', overviewData: null }
+    const source = {
+      getDashboard({ platform }) {
+        return new Promise((resolve) => {
+          if (platform === 'wechat') resolveWx = resolve
+          else resolveX = resolve
+        })
+      },
+    }
+    const fetchDashboard = new Function('state', 'source', 'renderAll', `${fnMatch[0]}\nreturn fetchDashboard`)(
+      state, source, data => rendered.push(data.tag),
+    )
+    const pWx = fetchDashboard({ force: true })
+    state.platform = 'x'
+    const pX = fetchDashboard({ force: true })
+    resolveX({ tag: 'x-data', updatedAt: '2' })
+    await pX
+    resolveWx({ tag: 'wx-stale', updatedAt: '1' })
+    await pWx
+    assert.deepEqual(rendered, ['x-data'])
+  })
 })

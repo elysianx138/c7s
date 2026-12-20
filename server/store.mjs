@@ -194,13 +194,21 @@ export class AnalyticsStore {
       const aud = {
         capturedAt,
         source,
-        totalFollowers: toNumber(payload.audience.totalFollowers),
+        totalFollowers: payload.audience.totalFollowers !== undefined
+          ? toNumber(payload.audience.totalFollowers)
+          : toNumber(prevAud?.totalFollowers),
         netGain30d: payload.audience.netGain30d !== undefined
           ? Number(payload.audience.netGain30d || 0)
           : Number(prevAud?.netGain30d || 0),
-        genders: Array.isArray(payload.audience.genders) ? payload.audience.genders : [],
-        ages: Array.isArray(payload.audience.ages) ? payload.audience.ages : [],
-        provinces: Array.isArray(payload.audience.provinces) ? payload.audience.provinces : [],
+        genders: Array.isArray(payload.audience.genders)
+          ? payload.audience.genders
+          : (Array.isArray(prevAud?.genders) ? prevAud.genders : []),
+        ages: Array.isArray(payload.audience.ages)
+          ? payload.audience.ages
+          : (Array.isArray(prevAud?.ages) ? prevAud.ages : []),
+        provinces: Array.isArray(payload.audience.provinces)
+          ? payload.audience.provinces
+          : (Array.isArray(prevAud?.provinces) ? prevAud.provinces : []),
       }
       if (payload.audience.handle) aud.handle = String(payload.audience.handle)
       if (payload.audience.following !== undefined) aud.following = toNumber(payload.audience.following)
