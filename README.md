@@ -53,6 +53,10 @@
 
 ## Quick Start
 
+> **Single Dashboard Entry**: Open **[https://eidooc.com/c7s/](https://eidooc.com/c7s/)** — explore synthetic demo data without installing anything; once the extension is installed and authorized via **Connect existing data** or **Sync Now**, the same page displays your local real metrics (click **MCP → Copy setup prompt** in the topbar to let your AI configure MCP automatically).
+> - **Browser Extension (`c7s`)**: Handles data collection, local storage, consent gating, and offline notes/backups.
+> - **Local Mirror (`127.0.0.1:8810`)**: Optional background file mirror so local MCP reads `data/metrics.json`—not required for daily viewing.
+
 ### Option 0: Ask Your AI Agent to Install It (Recommended)
 
 Paste this prompt into **Claude Code, Cursor, Codex, or Antigravity**—your AI will clone the repo, wire up the zero-dependency MCP server automatically, and hand you the exact folder to load into Chrome/Edge:

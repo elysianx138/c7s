@@ -1,36 +1,82 @@
+const manifest = chrome.runtime.getManifest()
+const extVersion = document.getElementById('extVersion')
+const wechatDot = document.getElementById('wechatDot')
 const wechatState = document.getElementById('wechatState')
+const xDot = document.getElementById('xDot')
+const xState = document.getElementById('xState')
 const btnOpenDashboard = document.getElementById('btnOpenDashboard')
 const btnSync = document.getElementById('btnSync')
 const scheduleSelect = document.getElementById('scheduleSelect')
 const lastSyncBox = document.getElementById('lastSyncBox')
+const connectedActions = document.getElementById('connectedActions')
+const offline = document.getElementById('openOffline')
+const forget = document.getElementById('forgetWeb')
+
+// Single source of truth: read version & repo URL from manifest
+if (extVersion && manifest.version) {
+  extVersion.textContent = `v${manifest.version}`
+}
+if (manifest.homepage_url) {
+  for (const id of ['ghStarTop', 'ghStarFoot']) {
+    const el = document.getElementById(id)
+    if (el) el.href = manifest.homepage_url
+  }
+}
 
 function renderLastSync(lastSync) {
   if (!lastSync) {
-    lastSyncBox.textContent = '尚未同步。请先登录公众号后台，再点击「立即同步」。'
+    lastSyncBox.textContent = '尚未同步 · 登录后点击「同步」即可开始'
     return
   }
-  const time = new Date(lastSync.at).toLocaleTimeString('zh-CN', { hour12: false })
-  lastSyncBox.textContent = `[${time}] ${lastSync.message}`
+  const time = new Date(lastSync.at).toLocaleTimeString('zh-CN', { hour12: false, hour: '2-digit', minute: '2-digit' })
+  lastSyncBox.textContent = `${time} · ${lastSync.message}`
 }
 
 async function refreshStatus() {
   const status = await chrome.runtime.sendMessage({ type: 'GET_STATUS' })
   if (status?.hasToken) {
+    wechatDot.className = 'dot dot-ok'
     wechatState.textContent = '已就绪'
-    wechatState.className = 'pill pill-ok'
+    wechatState.className = 'state-text state-ok'
   }
   else {
-    wechatState.textContent = '需登录后台'
-    wechatState.className = 'pill pill-warn'
+    wechatDot.className = 'dot dot-warn'
+    wechatState.textContent = '需登录'
+    wechatState.className = 'state-text state-warn'
   }
-  scheduleSelect.value = String(status?.intervalMinutes ?? 60)
+
+  if (status?.hasXPermission) {
+    xDot.className = 'dot dot-ok'
+    xState.textContent = '已授权'
+    xState.className = 'state-text state-ok'
+  }
+  else {
+    xDot.className = 'dot dot-muted'
+    xState.textContent = '按需授权'
+    xState.className = 'state-text'
+  }
+
+  scheduleSelect.value = String(status?.intervalMinutes ?? 0)
   renderLastSync(status?.lastSync)
+}
+
+async function webKeys() {
+  const matches = manifest.externally_connectable.matches
+  const keys = matches.map(pattern => {
+    const url = new URL(pattern)
+    if (url.hostname === '127.0.0.1') url.port = '8817'
+    return 'c7sView:' + url.origin
+  })
+  const values = await chrome.storage.local.get(keys)
+  return keys.filter(key => values[key] === true).reverse()
 }
 
 btnOpenDashboard.addEventListener('click', async () => {
   const [key] = await webKeys()
   const origin = key?.slice('c7sView:'.length)
-  const dashUrl = origin ? origin + (origin.startsWith('https:') ? '/c7s/' : '/') : chrome.runtime.getURL('dashboard.html')
+  const dashUrl = origin
+    ? origin + (origin.startsWith('https:') ? '/c7s/' : '/')
+    : chrome.runtime.getURL('dashboard.html')
   const tabs = await chrome.tabs.query({ url: dashUrl })
   if (tabs.length > 0 && tabs[0].id) {
     await chrome.tabs.update(tabs[0].id, { active: true })
@@ -41,39 +87,33 @@ btnOpenDashboard.addEventListener('click', async () => {
   }
 })
 
-const forget = document.getElementById('forgetWeb')
-async function webKeys() {
-  const matches = chrome.runtime.getManifest().externally_connectable.matches
-  const keys = matches.map(pattern => {
-    const url = new URL(pattern)
-    if (url.hostname === '127.0.0.1') url.port = '8817'
-    return 'c7sView:' + url.origin
-  })
-  const values = await chrome.storage.local.get(keys)
-  return keys.filter(key => values[key] === true).reverse()
-}
-const offline = document.getElementById('openOffline')
 offline.addEventListener('click', () => chrome.tabs.create({ url: chrome.runtime.getURL('dashboard.html') }))
+
 webKeys().then(keys => {
-  offline.hidden = forget.hidden = !keys.length
-  if (keys.length) btnOpenDashboard.textContent = '打开网页看板'
+  const hasWeb = keys.length > 0
+  connectedActions.hidden = !hasWeb
+  offline.hidden = forget.hidden = !hasWeb
+  btnOpenDashboard.textContent = hasWeb ? '打开网页看板' : '打开数据看板'
 })
+
 forget.addEventListener('click', async () => {
   await chrome.storage.local.remove(await webKeys())
+  connectedActions.hidden = true
   offline.hidden = forget.hidden = true
   btnOpenDashboard.textContent = '打开数据看板'
 })
 
 btnSync.addEventListener('click', async () => {
+  const label = btnSync.querySelector('span')
   btnSync.disabled = true
-  btnSync.textContent = '正在同步…'
+  if (label) label.textContent = '同步中'
   try {
     const res = await chrome.runtime.sendMessage({ type: 'SYNC_NOW' })
     renderLastSync(res)
   }
   finally {
     btnSync.disabled = false
-    btnSync.textContent = '立即同步公众号数据'
+    if (label) label.textContent = '同步'
     await refreshStatus()
   }
 })
