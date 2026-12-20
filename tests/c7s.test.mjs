@@ -76,6 +76,7 @@ describe('1. Syntax, JSON & Zero-Dependency Parity', () => {
       'server/store.mjs',
       'scripts/start-local.mjs',
       'extension/local-store.js',
+      'extension/channels-adapter.js',
       'extension/x-adapter.js',
       'extension/background.js',
       'extension/dashboard.js',
@@ -1248,5 +1249,71 @@ describe('Issue regressions (#5, #6, #7)', () => {
     const html = readFileSync(join(extensionDir, 'dashboard.html'), 'utf8')
     assert.match(html, /id="wechatSubTabs"/)
     assert.match(html, /data-subplatform="wechat_note"/)
+    assert.match(html, /data-subplatform="wechat_channels"/)
+  })
+
+  it('parses WeChat Channels posts/audience and keeps optional host permission', async () => {
+    const { parseChannelsPostList, parseChannelsAudience } = await import('../extension/channels-adapter.js')
+    const { PLATFORM_LABELS, summarizeDashboard } = await import('../extension/dashboard-summary.js')
+    const { emptyDb } = await import('../extension/local-store.js')
+
+    assert.equal(PLATFORM_LABELS.wechat_channels, '微信视频号')
+    const items = parseChannelsPostList({
+      errCode: 0,
+      data: {
+        list: [{
+          objectId: '1488001122',
+          createTime: 1793404800,
+          readCount: 1200,
+          likeCount: 35,
+          commentCount: 6,
+          forwardCount: 18,
+          favCount: 22,
+          desc: {
+            shortTitle: [{ shortTitle: '一条实测视频' }],
+            description: '详细描述文本',
+            media: [{ videoPlayLen: 42 }],
+          },
+        }],
+      },
+    })
+    assert.equal(items.length, 1)
+    assert.equal(items[0].platformArticleId, '1488001122')
+    assert.equal(items[0].title, '一条实测视频')
+    assert.equal(items[0].views, 1200)
+    assert.equal(items[0].likes, 35)
+    assert.equal(items[0].shares, 18)
+    assert.equal(items[0].bookmarks, 22)
+    assert.equal(items[0].postType, 'video')
+
+    const audience = parseChannelsAudience(
+      { errCode: 0, data: { fansNum: '86' } },
+      { errCode: 0, data: { netAdd: [2, -1, 5] } },
+    )
+    assert.equal(audience.totalFollowers, 86)
+    assert.equal(audience.netGain30d, 6)
+
+    const db = emptyDb()
+    db.audienceByPlatform.wechat_channels = audience
+    db.snapshots = [{
+      id: 'ch_1',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      source: 'extension',
+      platform: 'wechat_channels',
+      platformArticleId: items[0].platformArticleId,
+      articleSlug: `ext:wechat_channels:${items[0].platformArticleId}`,
+      title: items[0].title,
+      publishedAt: items[0].publishedAt,
+      url: '',
+      metrics: items[0],
+    }]
+    const summary = summarizeDashboard(db, 'wechat_channels')
+    assert.equal(summary.kpi.articleCount, 1)
+    assert.equal(summary.kpi.totalViews, 1200)
+    assert.equal(summary.audience.totalFollowers, 86)
+
+    const manifest = JSON.parse(readFileSync(join(extensionDir, 'manifest.json'), 'utf8'))
+    assert.ok(!manifest.host_permissions.includes('https://channels.weixin.qq.com/*'))
+    assert.ok(manifest.optional_host_permissions.includes('https://channels.weixin.qq.com/*'))
   })
 })

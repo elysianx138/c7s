@@ -1,6 +1,7 @@
 export const PLATFORM_LABELS = {
   wechat: '微信公众号',
   wechat_note: '微信贴图号',
+  wechat_channels: '微信视频号',
   x: '𝕏 (Twitter)',
 }
 

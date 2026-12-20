@@ -1,4 +1,5 @@
 import { handleDemoNavigation, answerDashboard } from './demo-handoff.js'
+import { syncChannels } from './channels-adapter.js'
 import { importLocalDbBackup, ingestLocalPayload, saveLocalNote } from './local-store.js'
 import { hasXPermission, syncX } from './x-adapter.js'
 
@@ -857,6 +858,12 @@ chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
   if (msg?.type === 'SYNC_X') {
     trackSync(() => getSettings()
       .then(settings => syncX('extension', { ...(msg.options || {}), hubUrl: settings.hubUrl })))
+      .then(sendResponse)
+    return true
+  }
+  if (msg?.type === 'SYNC_CHANNELS') {
+    trackSync(() => getSettings()
+      .then(settings => syncChannels('extension', { hubUrl: settings.hubUrl })))
       .then(sendResponse)
     return true
   }

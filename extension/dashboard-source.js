@@ -1,6 +1,7 @@
 import { getLocalDashboardSummary, readLocalDb } from './local-store.js'
 
 const xAccess = { permissions: ['cookies'], origins: ['https://x.com/*'] }
+const channelsAccess = { origins: ['https://channels.weixin.qq.com/*'] }
 
 async function send(type, payload = {}) {
   try {
@@ -36,7 +37,13 @@ async function sync(platform, includeX = false) {
   if (platform === 'x' && !await chrome.permissions.contains(xAccess)) {
     if (!await chrome.permissions.request(xAccess)) return { denied: true }
   }
-  const result = await send(platform === 'x' ? 'SYNC_X' : 'SYNC_NOW')
+  if (platform === 'wechat_channels' && !await chrome.permissions.contains(channelsAccess)) {
+    if (!await chrome.permissions.request(channelsAccess)) return { denied: true, message: '未授予视频号助手访问权限，无法读取当前浏览器的登录态。' }
+  }
+  const msgType = platform === 'x'
+    ? 'SYNC_X'
+    : (platform === 'wechat_channels' ? 'SYNC_CHANNELS' : 'SYNC_NOW')
+  const result = await send(msgType)
   return { refresh: Boolean(result.ok), message: result.ok ? '' : result.message || '同步失败' }
 }
 
