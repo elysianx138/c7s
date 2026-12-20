@@ -421,7 +421,7 @@ function renderRevenueChart(revenue) {
   const xLabels = daily.map((d, i) => {
     const isLast = i === daily.length - 1
     if (!isLast && (i % step !== 0 || (daily.length - 1 - i) < step)) return ''
-    return `<text x="${cxOf(i)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="var(--text-muted)">${String(d.date || '').slice(5)}</text>`
+    return `<text x="${cxOf(i)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="var(--text-muted)">${escapeHtml(String(d.date || '').slice(5))}</text>`
   }).join('')
 
   box.innerHTML = `
@@ -541,7 +541,7 @@ function renderWechatTrendChart(scoped) {
   const xLabels = series.map((d, i) => {
     const isLast = i === series.length - 1
     if (!isLast && (i % step !== 0 || (series.length - 1 - i) < step)) return ''
-    return `<text x="${cxOf(i)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="var(--text-muted)">${String(d.date || '').slice(5)}</text>`
+    return `<text x="${cxOf(i)}" y="${H - 10}" text-anchor="middle" font-size="11" fill="var(--text-muted)">${escapeHtml(String(d.date || '').slice(5))}</text>`
   }).join('')
 
   box.innerHTML = `
@@ -886,10 +886,10 @@ function renderSyncLogs(logs) {
   box.innerHTML = logs.map(log => `
     <div class="sync-log-item">
       <div class="sync-log-left">
-        <span class="badge badge-${log.platform}">${escapeHtml(getPlatformName(log.platform))}</span>
-        <span>${sourceLabel[log.source] || log.source} · <strong>${log.accepted}</strong> ${t('篇', 'items')}</span>
+        <span class="badge badge-${escapeHtml(String(log.platform || ''))}">${escapeHtml(getPlatformName(log.platform))}</span>
+        <span>${escapeHtml(sourceLabel[log.source] || String(log.source || ''))} · <strong>${escapeHtml(String(Number(log.accepted || 0)))}</strong> ${t('篇', 'items')}</span>
       </div>
-      <span style="color:var(--text-muted)">${fmtTime(log.capturedAt)}</span>
+      <span style="color:var(--text-muted)">${escapeHtml(fmtTime(log.capturedAt))}</span>
     </div>
   `).join('')
 }
@@ -2028,14 +2028,19 @@ function renderAll(data) {
   renderScopedView()
 }
 
+let dashboardFetchSeq = 0
+
 async function fetchDashboard({ force = false } = {}) {
-  if (state.platform === 'overview') {
+  const reqId = ++dashboardFetchSeq
+  const reqPlatform = state.platform
+  if (reqPlatform === 'overview') {
     const [wx, wxNote, wxChannels, x] = await Promise.all([
       source.getDashboard({ platform: 'wechat' }),
       source.getDashboard({ platform: 'wechat_note' }),
       source.getDashboard({ platform: 'wechat_channels' }),
       source.getDashboard({ platform: 'x' }),
     ])
+    if (reqId !== dashboardFetchSeq || state.platform !== reqPlatform) return
     state.overviewData = { wechat: wx, wechat_note: wxNote, wechat_channels: wxChannels, x }
     const sig = `ov|${wx.updatedAt || ''}|${wxNote.updatedAt || ''}|${wxChannels.updatedAt || ''}|${x.updatedAt || ''}|${wx.kpi?.articleCount || 0}|${wxNote.kpi?.articleCount || 0}|${wxChannels.kpi?.articleCount || 0}|${x.kpi?.articleCount || 0}`
     if (!force && sig === state.lastSignature) return
@@ -2044,8 +2049,9 @@ async function fetchDashboard({ force = false } = {}) {
     return
   }
 
-  const data = await source.getDashboard({ platform: state.platform })
-  const sig = `${state.platform}|${data.updatedAt || ''}|${data.kpi?.totalViews || 0}|${data.kpi?.articleCount || 0}|${data.syncLogs?.[0]?.id || ''}`
+  const data = await source.getDashboard({ platform: reqPlatform })
+  if (reqId !== dashboardFetchSeq || state.platform !== reqPlatform) return
+  const sig = `${reqPlatform}|${data.updatedAt || ''}|${data.kpi?.totalViews || 0}|${data.kpi?.articleCount || 0}|${data.syncLogs?.[0]?.id || ''}`
   if (!force && sig === state.lastSignature) return
   state.lastSignature = sig
   renderAll(data)
