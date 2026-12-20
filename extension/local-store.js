@@ -132,7 +132,9 @@ export function ingestLocalPayload(payload) {
       if (payload.audience.isBlueVerified !== undefined) aud.isBlueVerified = Boolean(payload.audience.isBlueVerified)
       if (payload.audience.totalPosts !== undefined) aud.totalPosts = toNumber(payload.audience.totalPosts)
       if (payload.audience.verifiedFollowers !== undefined) aud.verifiedFollowers = toNumber(payload.audience.verifiedFollowers)
+      else if (prevAud?.verifiedFollowers !== undefined) aud.verifiedFollowers = toNumber(prevAud.verifiedFollowers)
       if (payload.audience.activeFollowers24h !== undefined) aud.activeFollowers24h = toNumber(payload.audience.activeFollowers24h)
+      else if (prevAud?.activeFollowers24h !== undefined) aud.activeFollowers24h = toNumber(prevAud.activeFollowers24h)
       db.audienceByPlatform[platform] = aud
     }
 
@@ -152,12 +154,31 @@ export function ingestLocalPayload(payload) {
       }
     }
 
+    const preserveDeep = Boolean(payload.preserveDeepMetrics)
+    const prevById = new Map()
+    if (preserveDeep) {
+      for (const snap of db.snapshots) {
+        if (snap.platform !== platform) continue
+        const nid = normalizePlatformArticleId(platform, snap.platformArticleId)
+        const prev = prevById.get(nid)
+        if (!prev || String(snap.capturedAt || '') >= String(prev.capturedAt || '')) {
+          prevById.set(nid, snap)
+        }
+      }
+    }
+
     let accepted = 0
     for (const raw of items) {
       if (!raw || !raw.title) continue
       const platformArticleId = normalizePlatformArticleId(platform, raw.platformArticleId || normalizeTitle(raw.title) || Date.now())
       const bindingKey = `${platform}:${platformArticleId}`
       const articleSlug = db.bindings[bindingKey] || raw.articleSlug || `ext:${platform}:${platformArticleId}`
+      const prevM = preserveDeep ? prevById.get(platformArticleId)?.metrics : null
+      const pickMetric = (key) => {
+        const incoming = raw[key] ?? raw.metrics?.[key]
+        if (incoming !== undefined && incoming !== null) return toNumber(incoming)
+        return prevM?.[key] !== undefined ? toNumber(prevM[key]) : 0
+      }
 
       const metrics = {
         views: toNumber(raw.views ?? raw.metrics?.views),
@@ -166,17 +187,17 @@ export function ingestLocalPayload(payload) {
         likes: toNumber(raw.likes ?? raw.metrics?.likes),
         comments: toNumber(raw.comments ?? raw.metrics?.comments),
         shares: toNumber(raw.shares ?? raw.metrics?.shares),
-        followers: toNumber(raw.followers ?? raw.metrics?.followers),
+        followers: preserveDeep ? pickMetric('followers') : toNumber(raw.followers ?? raw.metrics?.followers),
         completionRate: toNumber(raw.completionRate ?? raw.metrics?.completionRate),
         revenue: toNumber(raw.revenue ?? raw.metrics?.revenue),
-        bookmarks: toNumber(raw.bookmarks ?? raw.metrics?.bookmarks),
-        reposts: toNumber(raw.reposts ?? raw.metrics?.reposts),
-        quotes: toNumber(raw.quotes ?? raw.metrics?.quotes),
-        detailExpands: toNumber(raw.detailExpands ?? raw.metrics?.detailExpands),
-        profileVisits: toNumber(raw.profileVisits ?? raw.metrics?.profileVisits),
-        urlClicks: toNumber(raw.urlClicks ?? raw.metrics?.urlClicks),
-        engagements: toNumber(raw.engagements ?? raw.metrics?.engagements),
-        mediaViews: toNumber(raw.mediaViews ?? raw.metrics?.mediaViews),
+        bookmarks: preserveDeep ? pickMetric('bookmarks') : toNumber(raw.bookmarks ?? raw.metrics?.bookmarks),
+        reposts: preserveDeep ? pickMetric('reposts') : toNumber(raw.reposts ?? raw.metrics?.reposts),
+        quotes: preserveDeep ? pickMetric('quotes') : toNumber(raw.quotes ?? raw.metrics?.quotes),
+        detailExpands: preserveDeep ? pickMetric('detailExpands') : toNumber(raw.detailExpands ?? raw.metrics?.detailExpands),
+        profileVisits: preserveDeep ? pickMetric('profileVisits') : toNumber(raw.profileVisits ?? raw.metrics?.profileVisits),
+        urlClicks: preserveDeep ? pickMetric('urlClicks') : toNumber(raw.urlClicks ?? raw.metrics?.urlClicks),
+        engagements: preserveDeep ? pickMetric('engagements') : toNumber(raw.engagements ?? raw.metrics?.engagements),
+        mediaViews: preserveDeep ? pickMetric('mediaViews') : toNumber(raw.mediaViews ?? raw.metrics?.mediaViews),
       }
 
       const snap = {
