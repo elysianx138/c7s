@@ -1190,4 +1190,63 @@ describe('Issue regressions (#5, #6, #7)', () => {
     const ds = readFileSync(join(extensionDir, 'dashboard-source.js'), 'utf8')
     assert.doesNotMatch(ds, /saveLocalNote|importLocalDbBackup/)
   })
+
+  it('keeps wechat_note isolated from wechat articles and shares demographics without double counting', async () => {
+    const { emptyDb } = await import('../extension/local-store.js')
+    const { PLATFORM_LABELS, summarizeDashboard } = await import('../extension/dashboard-summary.js')
+    assert.equal(PLATFORM_LABELS.wechat_note, '微信贴图号')
+
+    const db = emptyDb()
+    db.audienceByPlatform.wechat = { totalFollowers: 1200, netGain30d: 85, genders: [{ label: '男', value: 60 }] }
+    db.revenueByPlatform.wechat = { enabled: true, total30d: 99.5, daily: [] }
+    db.snapshots = [
+      {
+        id: 'wx_1',
+        capturedAt: '2026-12-20T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '101',
+        articleSlug: 'ext:wechat:101',
+        title: '长文',
+        publishedAt: '2026-12-19',
+        url: '',
+        metrics: { views: 500, likes: 20, completionRate: 0.6 },
+      },
+      {
+        id: 'note_1',
+        capturedAt: '2026-12-20T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat_note',
+        platformArticleId: '202',
+        articleSlug: 'ext:wechat_note:202',
+        title: '贴图',
+        publishedAt: '2026-12-20',
+        url: '',
+        metrics: { views: 300, likes: 40, comments: 5, shares: 10 },
+      },
+    ]
+
+    const wx = summarizeDashboard(db, 'wechat')
+    const note = summarizeDashboard(db, 'wechat_note')
+    assert.equal(wx.kpi.articleCount, 1)
+    assert.equal(wx.kpi.totalViews, 500)
+    assert.equal(wx.kpi.totalRevenue, 99.5)
+    assert.equal(note.kpi.articleCount, 1)
+    assert.equal(note.kpi.totalViews, 300)
+    assert.equal(note.kpi.totalInteractions, 55)
+    assert.equal(note.kpi.totalRevenue, 0)
+    assert.equal(note.kpi.totalFollowers, 0)
+    assert.equal(note.revenue, null)
+    assert.equal(note.audience.sharedWith, 'wechat')
+    assert.equal(note.audience.totalFollowers, 1200)
+
+    const bg = readFileSync(join(extensionDir, 'background.js'), 'utf8')
+    assert.match(bg, /type=101_1_102_103/)
+    assert.match(bg, /platform:\s*'wechat_note'/)
+    assert.match(bg, /Number\(i\.itemShowType\) === 8/)
+
+    const html = readFileSync(join(extensionDir, 'dashboard.html'), 'utf8')
+    assert.match(html, /id="wechatSubTabs"/)
+    assert.match(html, /data-subplatform="wechat_note"/)
+  })
 })

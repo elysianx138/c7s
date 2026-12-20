@@ -94,18 +94,19 @@ function parsePublishListJson(data) {
     const sentResults = Array.isArray(info?.sent_info?.sent_results) ? info.sent_info.sent_results : []
     for (let i = 0; i < appmsgex.length; i++) {
       const msg = appmsgex[i]
-      if (!msg?.title) continue
+      if (!msg?.title && !msg?.digest) continue
       const stat = msg.appmsg_stat || msg.stat || sentResults[i] || {}
       const publishedAt = (msg.create_time || msg.update_time || info?.sent_info?.time)
         ? new Date(Number(msg.create_time || msg.update_time || info.sent_info.time) * 1000).toISOString().slice(0, 10)
         : new Date().toISOString().slice(0, 10)
       const rawAid = msg.appmsgid
         ? (appmsgex.length > 1 && i > 0 ? `${msg.appmsgid}_${msg.itemidx || (i + 1)}` : String(msg.appmsgid))
-        : String(msg.aid || msg.title).replace(/_1$/, '')
+        : String(msg.aid || msg.title || msg.digest).replace(/_1$/, '')
       items.push({
         platformArticleId: String(rawAid),
         appmsgid: msg.appmsgid ? String(msg.appmsgid) : '',
-        title: String(msg.title).trim(),
+        itemShowType: Number(msg.item_show_type ?? 0),
+        title: String(msg.title || msg.digest || '').trim(),
         publishedAt,
         url: msg.link || msg.content_url || '',
         views: pickNum(msg.read_num, msg.read_pv, stat.read_num, stat.read_count, msg.int_page_read_count),
@@ -405,7 +406,7 @@ async function fetchAllPublishPages(token, maxPages = 15) {
   const pageSizes = []
 
   for (let page = 0; page < maxPages; page++) {
-    const url = `https://mp.weixin.qq.com/cgi-bin/appmsgpublish?sub=list&begin=${begin}&count=20&query=&type=101_1&free_publish_type=1&sub_action=list_ex&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
+    const url = `https://mp.weixin.qq.com/cgi-bin/appmsgpublish?sub=list&begin=${begin}&count=20&query=&type=101_1_102_103&show_type=&free_publish_type=1_102_103&sub_action=list_ex&token=${encodeURIComponent(token)}&lang=zh_CN&f=json&ajax=1`
     const res = await fetch(url, { credentials: 'include' }).catch(() => null)
     const json = res ? await res.json().catch(() => null) : null
     if (json?.base_resp?.ret === 200003) {
@@ -568,6 +569,7 @@ async function fetchWechatFromApi(token) {
       target.comments = pickNum(msg.comment_num, target.comments)
       target.followers = pickNum(msg.follow_num, msg.new_follow_num, target.followers)
       target.completionRate = Number(msg.read_finish_rate ?? msg.finish_read_rate ?? target.completionRate ?? 0)
+      if (msg.item_show_type !== undefined) target.itemShowType = Number(msg.item_show_type)
       if (!target.url && msg.content_url) target.url = msg.content_url
       if (!existing) {
         articles.push(target)
@@ -750,33 +752,53 @@ async function syncWechat(source = 'extension') {
     return status
   }
 
+  const capturedAt = new Date().toISOString()
+  // Separate image posts / 贴图号 (item_show_type === 8) from regular long-form articles
+  const noteItems = items.filter(i => Number(i.itemShowType) === 8)
+  const articleItems = items.filter(i => Number(i.itemShowType) !== 8)
+
   const payload = {
     platform: 'wechat',
     source,
-    capturedAt: new Date().toISOString(),
-    items,
+    capturedAt,
+    items: articleItems,
     audience,
     revenue,
   }
 
   // 1. Primary: persist directly into browser local storage (zero Node.js, always available)
   const localResult = await ingestLocalPayload(payload)
+  let noteAccepted = 0
+  let notePayload = null
+  if (noteItems.length > 0) {
+    notePayload = {
+      platform: 'wechat_note',
+      source,
+      capturedAt,
+      items: noteItems,
+    }
+    const noteResult = await ingestLocalPayload(notePayload)
+    noteAccepted = noteResult.accepted
+  }
 
   // 2. Optional mirror: if local Node.js dev server is running, silently sync a copy
   try {
     await postToHub(settings.hubUrl, payload)
+    if (notePayload) await postToHub(settings.hubUrl, notePayload)
   }
   catch {}
 
-  const withViews = items.filter(i => Number(i.views || 0) > 0).length
+  const withViews = articleItems.filter(i => Number(i.views || 0) > 0).length
   const hasPersona = (audience?.genders?.length || audience?.ages?.length || audience?.provinces?.length) > 0
   const revStr = revenue?.enabled ? ` · 收益 ¥${Number(revenue.total30d || 0).toFixed(2)}` : ''
+  const noteStr = noteAccepted > 0 ? ` + ${noteAccepted} 篇贴图` : ''
   const status = {
     ok: true,
-    at: new Date().toISOString(),
+    at: capturedAt,
     source,
-    accepted: localResult.accepted,
-    message: `同步成功：${localResult.accepted} 篇（${withViews} 篇有阅读）${hasPersona ? ' + 画像' : ''}${revStr}`,
+    accepted: localResult.accepted + noteAccepted,
+    noteAccepted,
+    message: `同步成功：${localResult.accepted} 篇长文（${withViews} 篇有阅读）${noteStr}${hasPersona ? ' + 画像' : ''}${revStr}`,
   }
   await chrome.storage.local.set({ lastSync: status, pendingPayloads: [] })
   await setBadge('OK', '#07c160')

@@ -1,0 +1,56 @@
+name: Deploy Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: gh-pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Verify tests before publish
+        run: npm test
+      - name: Build GitHub Pages bundle
+        run: npm run build:pages
+      - name: Publish pages-dist to gh-pages
+        run: |
+          set -euo pipefail
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          TMP_DIR="$(mktemp -d)"
+          cp -r pages-dist/. "$TMP_DIR/"
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git fetch origin gh-pages
+            git worktree add "$TMP_DIR/wt" FETCH_HEAD
+            find "$TMP_DIR/wt" -mindepth 1 -maxdepth 1 ! -name '.git' -exec rm -rf {} +
+            cp -r pages-dist/. "$TMP_DIR/wt/"
+            cd "$TMP_DIR/wt"
+            git add -A
+            if git diff --cached --quiet; then
+              echo "No changes to deploy."
+            else
+              git commit -m "Deploy GitHub Pages from ${GITHUB_SHA::7}"
+              git push origin HEAD:gh-pages
+            fi
+          else
+            cd "$TMP_DIR"
+            git init -b gh-pages
+            git add -A
+            git commit -m "Deploy GitHub Pages from ${GITHUB_SHA::7}"
+            git remote add origin "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+            git push --force origin gh-pages
+          fi

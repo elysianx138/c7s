@@ -20,7 +20,7 @@
         <span class="brand-tag">v1.1 Local</span>
       </div>
       <nav class="platform-tabs" id="platformTabs" aria-label="平台切换">
-        <button class="tab active" data-platform="wechat">公众号</button>
+        <button class="tab active" data-platform="wechat">微信</button>
         <button class="tab" data-platform="x">𝕏</button>
         <button class="tab" data-platform="overview">总览</button>
       </nav>
@@ -64,6 +64,13 @@
       <button class="btn btn-icon" id="btnTheme" title="切换浅色/暗色">◐</button>
     </div>
   </header>
+
+  <nav class="wechat-subnav container" id="wechatSubTabs" aria-label="微信内容形态">
+    <button class="sub-tab active" data-subplatform="wechat">长文</button>
+    <button class="sub-tab" data-subplatform="wechat_note">贴图号</button>
+    <button class="sub-tab sub-tab-disabled" type="button" disabled title="独立后台 channels.weixin.qq.com，下一阶段按需授权接入">视频号 · 待接入</button>
+    <span class="subnav-hint">长文、贴图号与视频号数据独立统计，不合并失真</span>
+  </nav>
 
   <section class="container hidden" id="overviewSection"></section>
 

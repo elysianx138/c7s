@@ -1,9 +1,10 @@
 import { source } from './dashboard-source.js'
 
 const state = {
-  platform: source.initialPlatform?.() ?? (['wechat', 'x', 'overview'].includes(localStorage.getItem('c7s-platform'))
+  platform: source.initialPlatform?.() ?? (['wechat', 'wechat_note', 'x', 'overview'].includes(localStorage.getItem('c7s-platform'))
     ? localStorage.getItem('c7s-platform')
     : 'wechat'),
+  lastWechatTab: localStorage.getItem('c7s-platform') === 'wechat_note' ? 'wechat_note' : 'wechat',
   range: 'all', // 'all' | '30d' | '7d'
   postType: 'non_reply', // 'non_reply' | 'all' | 'original' | 'thread' | 'quote' | 'reply'
   query: '',
@@ -19,7 +20,7 @@ const state = {
   privacy: localStorage.getItem('c7s-privacy') === 'on',
   expandedSlug: null,
   data: null,
-  overviewData: { wechat: null, x: null },
+  overviewData: { wechat: null, wechat_note: null, x: null },
   lastSignature: '',
   scopedArticles: [],
 }
@@ -40,6 +41,7 @@ function getRangeLabel(platform, range) {
 
 function getPlatformName(p) {
   if (p === 'wechat') return t('公众号', 'WeChat')
+  if (p === 'wechat_note') return t('贴图号', 'Image Note')
   if (p === 'x') return '𝕏'
   return p
 }
@@ -244,6 +246,7 @@ function renderQuadrantChart(articles) {
   const pts = (articles || []).filter(a => Number(a.totals?.views || 0) > 0 && Number(a.totals?.completionRate || 0) > 0)
 
   if (pts.length === 0) {
+    if (desc) desc.textContent = t('当前范围内暂无数据', 'No data in this range')
     box.innerHTML = `<div class="empty-state">${t('当前时间范围内暂无同时包含阅读量与完读率的文章', 'No articles with both views and completion rate in this range')}</div>`
     return
   }
@@ -1402,16 +1405,25 @@ function renderXFormatDistribution(scoped) {
 function applyPlatformChrome() {
   const p = state.platform
   const isOverview = p === 'overview'
+  const isNote = p === 'wechat_note'
+  const isWechatFamily = p === 'wechat' || isNote
   $('#syncScope').classList.toggle('hidden', !isOverview || !state.hasXAccess)
   if (!isOverview) $('#includeX').checked = false
   const isX = p === 'x'
 
-  $('#platformTabs')?.querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el.dataset.platform === p))
+  $('#platformTabs')?.querySelectorAll('.tab').forEach(el => {
+    const target = el.dataset.platform
+    el.classList.toggle('active', target === 'wechat' ? isWechatFamily : target === p)
+  })
+  $('#wechatSubTabs')?.classList.toggle('hidden', !isWechatFamily)
+  $('#wechatSubTabs')?.querySelectorAll('.sub-tab[data-subplatform]').forEach(el => {
+    el.classList.toggle('active', el.dataset.subplatform === p)
+  })
   $('#overviewSection')?.classList.toggle('hidden', !isOverview)
   $('#mainDashboard')?.classList.toggle('hidden', isOverview)
   $('#rangeTabs')?.classList.toggle('hidden', isOverview)
   $('#postTypeFilter')?.classList.toggle('hidden', !isX)
-  $('#trendTabs')?.classList.toggle('hidden', isX)
+  $('#trendTabs')?.classList.toggle('hidden', isX || isNote)
 
   const linkEl = $('#btnPlatformLink')
   if (linkEl) {
@@ -1421,18 +1433,18 @@ function applyPlatformChrome() {
 
   if (isOverview) return
 
-  $('#kpiRevenueValue')?.classList.toggle('sensitive', !isX)
-  $('#kpiRevenueSub')?.classList.toggle('sensitive', !isX)
-  $('#kpiRevDelta')?.classList.toggle('sensitive', !isX)
-  if (isX) {
+  $('#kpiRevenueValue')?.classList.toggle('sensitive', !isX && !isNote)
+  $('#kpiRevenueSub')?.classList.toggle('sensitive', !isX && !isNote)
+  $('#kpiRevDelta')?.classList.toggle('sensitive', !isX && !isNote)
+  if (isX || isNote) {
     $('#revenueBadge')?.classList.remove('sensitive')
     $('#revenueChart')?.classList.remove('sensitive')
   }
 
   $('#kpiLabelViews').textContent = isX ? t('总曝光量', 'Impressions') : t('总阅读量', 'Total Views')
-  $('#kpiLabelInter').textContent = isX ? t('书签收藏', 'Bookmarks') : t('总互动量', 'Interactions')
-  $('#kpiLabelComp').textContent = isX ? t('平均互动率', 'Avg Eng. Rate') : t('平均完读率', 'Avg Completion')
-  $('#kpiLabelFollowers').textContent = t('粉丝总数', 'Followers')
+  $('#kpiLabelInter').textContent = isX ? t('书签收藏', 'Bookmarks') : (isNote ? t('贴图互动', 'Note Interactions') : t('总互动量', 'Interactions'))
+  $('#kpiLabelComp').textContent = isX || isNote ? t('平均互动率', 'Avg Eng. Rate') : t('平均完读率', 'Avg Completion')
+  $('#kpiLabelFollowers').textContent = isNote ? t('带来涨粉', 'New Followers') : t('粉丝总数', 'Followers')
   const fixedScope = document.querySelector('#kpiLabelFollowers')?.closest('.kpi-head')?.querySelector('.kpi-scope-fixed')
   if (fixedScope) fixedScope.textContent = t('账号大盘', 'Account')
   $('#quadrantTitle').textContent = isX ? t('曝光 × 书签/互动分布', 'Impressions × Engagement Matrix') : t('阅读 × 完读率分布', 'Views × Completion Matrix')
@@ -1472,6 +1484,7 @@ function renderOverview() {
   const sec = $('#overviewSection')
   if (!sec) return
   const wx = state.overviewData.wechat
+  const wxNote = state.overviewData.wechat_note
   const x = state.overviewData.x
 
   const wxArticles = (wx?.articles || []).filter(a => a.totals.views > 0)
@@ -1481,6 +1494,13 @@ function renderOverview() {
   const wxRev = Number(wx?.revenue?.total30d || 0)
   const wxFans = Number(wx?.audience?.totalFollowers || 0)
   const wxMovers = Array.isArray(wx?.deltas?.movers) ? wx.deltas.movers.slice(0, 4) : []
+
+  const wxNotePosts = (wxNote?.articles || []).filter(a => a.totals.views > 0)
+  const wxNoteViews = wxNotePosts.reduce((s, a) => s + a.totals.views, 0)
+  const wxNoteInter = wxNotePosts.reduce((s, a) => s + Number(a.interactions || 0), 0)
+  const wxNoteFollowers = wxNotePosts.reduce((s, a) => s + Number(a.totals.followers || 0), 0)
+  const wxNoteAvgInter = wxNotePosts.length ? wxNotePosts.reduce((s, a) => s + a.interactionRate, 0) / wxNotePosts.length : 0
+  const wxNoteMovers = Array.isArray(wxNote?.deltas?.movers) ? wxNote.deltas.movers.slice(0, 4) : []
 
   const xPosts = (x?.articles || []).filter(a => a.totals.views > 0)
   const xViews = xPosts.reduce((s, a) => s + a.totals.views, 0)
@@ -1517,6 +1537,28 @@ function renderOverview() {
         <div>
           <div class="sub-label" style="margin-bottom:6px">${t('近期起量文章', 'Recent Article Movers')}</div>
           <div class="overview-mover-list">${moverListHtml(wxMovers, t('读', 'views'))}</div>
+        </div>
+      </article>
+
+      <article class="card overview-card">
+        <div class="overview-card-head">
+          <div>
+            <h2 class="card-title">${t('微信贴图号', 'WeChat Image Notes')}</h2>
+            <p class="card-desc">${isEn() ? `Image posts · ${wxNotePosts.length} tracked` : `图片消息独立统计 · 共 ${wxNotePosts.length} 条贴图`}</p>
+          </div>
+          <button class="btn btn-xs btn-ghost" data-go-platform="wechat_note">${t('进入看板 →', 'Open →')}</button>
+        </div>
+        <div class="overview-kpi-row">
+          <div class="overview-mini-stat"><div class="overview-mini-label">${t('累计阅读', 'Total Views')}</div><div class="overview-mini-val">${fmtNum(wxNoteViews)}</div></div>
+          <div class="overview-mini-stat"><div class="overview-mini-label">${t('贴图互动', 'Interactions')}</div><div class="overview-mini-val">${fmtNum(wxNoteInter)}</div></div>
+          <div class="overview-mini-stat"><div class="overview-mini-label">${t('平均互动率', 'Avg Eng. Rate')}</div><div class="overview-mini-val">${fmtPct(wxNoteAvgInter)}</div></div>
+          <div class="overview-mini-stat sensitive"><div class="overview-mini-label">${t('带来涨粉', 'New Followers')}</div><div class="overview-mini-val">${fmtNum(wxNoteFollowers)}</div></div>
+        </div>
+        <div>
+          <div class="sub-label" style="margin-bottom:6px">${wxNotePosts.length ? t('近期起量贴图', 'Recent Note Movers') : t('暂无数据', 'No Data Yet')}</div>
+          ${wxNotePosts.length
+            ? `<div class="overview-mover-list">${moverListHtml(wxNoteMovers, t('读', 'views'))}</div>`
+            : `<div class="empty-state" style="padding:14px 8px">${t('暂无贴图内容，同步微信后台后自动归入此处', 'Image posts will appear here automatically after syncing WeChat MP')}</div>`}
         </div>
       </article>
 
@@ -1760,7 +1802,7 @@ function renderAll(data) {
     return
   }
   renderRadarChart(data.radar)
-  if (state.platform === 'wechat') {
+  if (state.platform === 'wechat' || state.platform === 'wechat_note') {
     renderPersonaAndRevenue(data.audience, data.revenue)
   }
   else {
@@ -1774,12 +1816,13 @@ function renderAll(data) {
 
 async function fetchDashboard({ force = false } = {}) {
   if (state.platform === 'overview') {
-    const [wx, x] = await Promise.all([
+    const [wx, wxNote, x] = await Promise.all([
       source.getDashboard({ platform: 'wechat' }),
+      source.getDashboard({ platform: 'wechat_note' }),
       source.getDashboard({ platform: 'x' }),
     ])
-    state.overviewData = { wechat: wx, x }
-    const sig = `ov|${wx.updatedAt || ''}|${x.updatedAt || ''}|${wx.kpi?.articleCount || 0}|${x.kpi?.articleCount || 0}`
+    state.overviewData = { wechat: wx, wechat_note: wxNote, x }
+    const sig = `ov|${wx.updatedAt || ''}|${wxNote.updatedAt || ''}|${x.updatedAt || ''}|${wx.kpi?.articleCount || 0}|${wxNote.kpi?.articleCount || 0}|${x.kpi?.articleCount || 0}`
     if (!force && sig === state.lastSignature) return
     state.lastSignature = sig
     renderAll(wx)
@@ -1794,7 +1837,10 @@ async function fetchDashboard({ force = false } = {}) {
 }
 
 function switchPlatform(next) {
-  state.platform = ['wechat', 'x', 'overview'].includes(next) ? next : 'wechat'
+  state.platform = ['wechat', 'wechat_note', 'x', 'overview'].includes(next) ? next : 'wechat'
+  if (state.platform === 'wechat' || state.platform === 'wechat_note') {
+    state.lastWechatTab = state.platform
+  }
   state.expandedSlug = null
   state.page = 1
   state.postType = 'non_reply'
@@ -1808,7 +1854,14 @@ function switchPlatform(next) {
 $('#platformTabs')?.addEventListener('click', (e) => {
   const btn = e.target.closest('.tab')
   if (!btn) return
-  switchPlatform(btn.dataset.platform)
+  const target = btn.dataset.platform
+  switchPlatform(target === 'wechat' ? state.lastWechatTab : target)
+})
+
+$('#wechatSubTabs')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.sub-tab[data-subplatform]')
+  if (!btn) return
+  switchPlatform(btn.dataset.subplatform)
 })
 
 $('#postTypeFilter')?.addEventListener('change', (e) => {
@@ -1858,7 +1911,7 @@ function applyPrivacy(enabled) {
 }
 
 const STATIC_I18N = [
-  ['#platformTabs [data-platform="wechat"]', '公众号', 'WeChat'],
+  ['#platformTabs [data-platform="wechat"]', '微信', 'WeChat'],
   ['#platformTabs [data-platform="overview"]', '总览', 'Overview'],
   ['#rangeTabs [data-range="all"]', '全部', 'All'],
   ['#rangeTabs [data-range="30d"]', '近 30 天', '30D'],
