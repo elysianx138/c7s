@@ -2,7 +2,7 @@
 
 > Local-first Chrome/Edge Manifest V3 browser extension and zero-dependency Node.js stdio MCP server for WeChat Official Account & X (Twitter) creator analytics.
 
-c7s (`Creator Analytics`) runs 100% locally with zero third-party cloud uploads, zero telemetry, and zero `npm install` dependencies. It supports both WeChat Official Account (`mp.weixin.qq.com`) and X / Twitter (`x.com`, via on-demand optional permissions). The browser extension stores synced metrics in `chrome.storage.local` (`c7sDb`), while an optional local Node.js (>= 22.0.0) mirror server writes `data/metrics.json` for consumption by the local MCP server.
+c7s (`Creator Analytics`) runs 100% locally with zero third-party cloud uploads, zero telemetry, and zero `npm install` dependencies. Its single user-facing dashboard entry is `https://eidooc.com/c7s/` (shows synthetic demo data until the user explicitly connects and authorizes the local extension via `externally_connectable` read-only summary access). The browser extension handles data collection, local storage (`chrome.storage.local` / `c7sDb`), and consent gating, while an optional local Node.js (>= 22.0.0) mirror server (`http://127.0.0.1:8810`) writes `data/metrics.json` solely for the local MCP server.
 
 ## Key Files
 

@@ -1490,4 +1490,32 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.equal(clean.refresh, true)
     assert.equal(clean.message, '')
   })
+
+  it('#15 popup opens web dashboard on fresh install and after revoke while keeping offline backup', async () => {
+    const popupHtml = readFileSync(join(extensionDir, 'popup.html'), 'utf8')
+    const popupJs = readFileSync(join(extensionDir, 'popup.js'), 'utf8')
+    const manifest = JSON.parse(readFileSync(join(extensionDir, 'manifest.json'), 'utf8'))
+
+    assert.match(popupHtml, /id="btnOpenDashboard"[^>]*>打开网页看板</)
+    assert.match(popupHtml, /id="openOffline"[^>]*>本地备注与备份</)
+    assert.doesNotMatch(popupHtml, /id="openOffline"[^>]*hidden/)
+    assert.match(popupJs, /defaultWebOrigin\(\)/)
+    assert.match(popupJs, /authorizedOrigin \? dashUrl \+ '#c7s-ready-' \+ chrome\.runtime\.id : dashUrl/)
+
+    // Execute the popup click logic against fresh install, authorized, and revoked states
+    const matchOrigin = popupJs.match(/function defaultWebOrigin\(\) \{[\s\S]*?\n\}/)
+    const matchUrl = popupJs.match(/function dashboardUrlForOrigin\(origin\) \{[\s\S]*?\n\}/)
+    assert.ok(matchOrigin && matchUrl)
+    const helpers = new Function('manifest', 'chrome', `${matchOrigin[0]}\n${matchUrl[0]}\nreturn { defaultWebOrigin, dashboardUrlForOrigin }`)
+    const { defaultWebOrigin, dashboardUrlForOrigin } = helpers(manifest, {
+      runtime: { getURL: p => `chrome-extension://id/${p}` },
+    })
+    assert.equal(defaultWebOrigin(), 'https://eidooc.com')
+    assert.equal(dashboardUrlForOrigin(defaultWebOrigin()), 'https://eidooc.com/c7s/')
+    assert.equal(dashboardUrlForOrigin(null), 'chrome-extension://id/dashboard.html')
+
+    const readmeZh = readFileSync(join(repoRoot, 'README_ZH.md'), 'utf8')
+    assert.match(readmeZh, /打开网页看板/)
+    assert.match(readmeZh, /本地备注与备份/)
+  })
 })
