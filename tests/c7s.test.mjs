@@ -1598,4 +1598,86 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.match(readmeZh, /打开网页看板/)
     assert.match(readmeZh, /本地备注与备份/)
   })
+
+  it('#22-#23 thins chart x-axis labels + matches Channels empty copy, and rejects invalid MCP platform', async t => {
+    // #23: real MCP subprocess validates omitted, 4 valid platforms, and invalid explicit platforms across all 6 tools
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-mcp-invalid-platform-'))
+    t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+    const dataFile = join(tmpDir, 'metrics.json')
+    const validPlatforms = ['wechat', 'wechat_note', 'wechat_channels', 'x']
+    const platformTools = [
+      'get_account_overview',
+      'list_articles',
+      'get_quadrant_breakdown',
+      'get_recent_movers',
+      'compare_groups',
+      'get_article_detail',
+    ]
+    const invalidValues = ['wechat_channel', '', null]
+
+    let nextId = 1
+    const requests = [
+      { jsonrpc: '2.0', id: nextId++, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } },
+    ]
+    const omittedId = nextId++
+    requests.push({ jsonrpc: '2.0', id: omittedId, method: 'tools/call', params: { name: 'get_account_overview', arguments: {} } })
+    const validIds = validPlatforms.map((platform) => {
+      const id = nextId++
+      requests.push({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: 'get_account_overview', arguments: { platform } } })
+      return { id, platform }
+    })
+    const invalidIds = []
+    for (const tool of platformTools) {
+      for (const bad of invalidValues) {
+        const id = nextId++
+        const extra = tool === 'compare_groups'
+          ? { groupAKeywords: ['a'], groupBKeywords: ['b'] }
+          : (tool === 'get_article_detail' ? { query: 'x' } : {})
+        requests.push({ jsonrpc: '2.0', id, method: 'tools/call', params: { name: tool, arguments: { ...extra, platform: bad } } })
+        invalidIds.push({ id, tool, bad })
+      }
+    }
+
+    const { code, stdout } = await runMcpRequests(dataFile, tmpDir, requests)
+    assert.equal(code, 0)
+    const byId = new Map(stdout.trim().split('\n').map(l => JSON.parse(l)).map(msg => [msg.id, msg]))
+
+    const omitted = byId.get(omittedId)
+    assert.equal(omitted.error, undefined)
+    assert.equal(JSON.parse(omitted.result.content[0].text).platform, 'wechat')
+
+    for (const { id, platform } of validIds) {
+      const res = byId.get(id)
+      assert.equal(res.error, undefined, `expected ${platform} to succeed`)
+      assert.equal(JSON.parse(res.result.content[0].text).platform, platform)
+    }
+
+    for (const { id, tool, bad } of invalidIds) {
+      const res = byId.get(id)
+      assert.equal(res.result, undefined, `expected ${tool}(platform=${JSON.stringify(bad)}) to have no result`)
+      assert.ok(res.error, `expected ${tool}(platform=${JSON.stringify(bad)}) to return an error`)
+      assert.match(res.error.message, /Invalid platform/)
+    }
+
+    // #22: SVG x-axis thinning avoids collisions on 7/14/30-day series and Channels empty copy matches checkbox
+    const ui = readFileSync(join(extensionDir, 'dashboard.js'), 'utf8')
+    assert.match(ui, /const step = Math\.max\(1, Math\.ceil\(daily\.length \/ 7\)\)/)
+    assert.match(ui, /const step = Math\.max\(1, Math\.ceil\(series\.length \/ 7\)\)/)
+    assert.match(ui, /没有匹配的视频（可切换时间范围或取消勾选「隐藏 0 播放」）/)
+
+    for (const len of [7, 14, 30]) {
+      const step = Math.max(1, Math.ceil(len / 7))
+      const shown = []
+      for (let i = 0; i < len; i++) {
+        const isLast = i === len - 1
+        if (!isLast && (i % step !== 0 || (len - 1 - i) < step)) continue
+        shown.push(i)
+      }
+      assert.ok(shown.length <= 8, `len=${len} rendered too many labels: ${shown.length}`)
+      assert.equal(shown[shown.length - 1], len - 1)
+      if (shown.length >= 2) {
+        assert.ok(shown[shown.length - 1] - shown[shown.length - 2] >= step, `len=${len} last two labels collide`)
+      }
+    }
+  })
 })

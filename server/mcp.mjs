@@ -49,7 +49,9 @@ function mean(nums) {
 }
 
 function normPlatform(p) {
-  return PLATFORMS.includes(p) ? p : 'wechat'
+  if (p === undefined) return 'wechat'
+  if (typeof p === 'string' && PLATFORMS.includes(p)) return p
+  throw new Error(`Invalid platform "${String(p)}". Expected one of: ${PLATFORMS.join(', ')}`)
 }
 
 function fmtArticleRow(a, avgViews = 0, platform = 'wechat') {

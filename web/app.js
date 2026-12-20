@@ -417,7 +417,7 @@ function renderRevenueChart(revenue) {
     <circle class="rev-col" data-idx="${i}" cx="${cxOf(i)}" cy="${yExp(Number(d.exposureCount || 0))}" r="4" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.8" />
   `).join('')
 
-  const step = daily.length > 10 ? 2 : 1
+  const step = Math.max(1, Math.ceil(daily.length / 7))
   const xLabels = daily.map((d, i) => {
     const isLast = i === daily.length - 1
     if (!isLast && (i % step !== 0 || (daily.length - 1 - i) < step)) return ''
@@ -537,7 +537,7 @@ function renderWechatTrendChart(scoped) {
 
   const pts = series.map((d, i) => `${cxOf(i)},${yI(d.interactions)}`).join(' ')
   const dots = series.map((d, i) => `<circle class="wx-trend-col" data-idx="${i}" cx="${cxOf(i)}" cy="${yI(d.interactions)}" r="3.5" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.5" />`).join('')
-  const step = series.length > 8 ? 2 : 1
+  const step = Math.max(1, Math.ceil(series.length / 7))
   const xLabels = series.map((d, i) => {
     const isLast = i === series.length - 1
     if (!isLast && (i % step !== 0 || (series.length - 1 - i) < step)) return ''
@@ -1181,9 +1181,24 @@ function renderTable(articles) {
   }
 
   if (pageRows.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="9" class="empty-state">${isEn()
-      ? (isX ? 'No matching posts (sync 𝕏 data via the browser extension first)' : 'No matching articles (switch range or uncheck "Hide 0 views")')
-      : `没有匹配的${isX ? '帖子（请先通过浏览器扩展同步 X 数据）' : '文章（可切换时间范围或取消勾选「隐藏 0 阅读」）'}`}</td></tr>`
+    const isChannels = state.platform === 'wechat_channels'
+    const isNote = state.platform === 'wechat_note'
+    const emptyMsg = isEn()
+      ? (isX
+          ? 'No matching posts (sync 𝕏 data via the browser extension first)'
+          : (isChannels
+              ? 'No matching videos (switch range or uncheck "Hide 0 plays")'
+              : (isNote
+                  ? 'No matching image notes (switch range or uncheck "Hide 0 views")'
+                  : 'No matching articles (switch range or uncheck "Hide 0 views")')))
+      : (isX
+          ? '没有匹配的帖子（请先通过浏览器扩展同步 X 数据）'
+          : (isChannels
+              ? '没有匹配的视频（可切换时间范围或取消勾选「隐藏 0 播放」）'
+              : (isNote
+                  ? '没有匹配的贴图（可切换时间范围或取消勾选「隐藏 0 阅读」）'
+                  : '没有匹配的文章（可切换时间范围或取消勾选「隐藏 0 阅读」）')))
+    tbody.innerHTML = `<tr><td colspan="9" class="empty-state">${emptyMsg}</td></tr>`
     return
   }
 
