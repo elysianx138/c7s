@@ -233,6 +233,7 @@ export function migrateLegacyNotesToPlatform(rawIds = []) {
       }
     }
 
+    const noteMoves = []
     for (const snap of db.snapshots) {
       if (snap.platform !== 'wechat') continue
       const normId = normalizePlatformArticleId('wechat', snap.platformArticleId)
@@ -257,13 +258,28 @@ export function migrateLegacyNotesToPlatform(rawIds = []) {
       }
       if (targetSlug !== oldSlug) {
         snap.articleSlug = targetSlug
-        if (db.notesBySlug[oldSlug] && !db.notesBySlug[targetSlug]) {
-          db.notesBySlug[targetSlug] = db.notesBySlug[oldSlug]
-          delete db.notesBySlug[oldSlug]
+        if (oldSlug && db.notesBySlug[oldSlug]) {
+          noteMoves.push([oldSlug, targetSlug])
         }
       }
       migrated++
       changed = true
+    }
+
+    if (noteMoves.length > 0) {
+      const stillReferenced = new Set([
+        ...db.snapshots.map(s => s.articleSlug).filter(Boolean),
+        ...Object.values(db.bindings).filter(Boolean),
+      ])
+      for (const [oldSlug, targetSlug] of noteMoves) {
+        if (!db.notesBySlug[oldSlug]) continue
+        if (!db.notesBySlug[targetSlug]) {
+          db.notesBySlug[targetSlug] = db.notesBySlug[oldSlug]
+          if (!stillReferenced.has(oldSlug)) {
+            delete db.notesBySlug[oldSlug]
+          }
+        }
+      }
     }
     if (changed) await writeLocalDb(db)
     return { ok: true, migrated }

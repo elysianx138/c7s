@@ -1861,4 +1861,151 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.equal(mirrorSummary.articles.find(a => a.slug === 'new-slug').totals.views, 75)
     assert.equal(mirrorSummary.articles.find(a => a.slug === 'new-slug').note, 'conflict note')
   })
+
+  it('#39 keeps old slug note when shared by another snapshot/binding and preserves both notes on conflict', async t => {
+    const {
+      emptyDb,
+      migrateLegacyNotesToPlatform,
+      readLocalDb,
+    } = await import('../extension/local-store.js')
+
+    const prevChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    t.after(() => {
+      if (prevChrome) Object.defineProperty(globalThis, 'chrome', prevChrome)
+      else delete globalThis.chrome
+    })
+
+    // --- Extension local-store.js ---
+    let backing = emptyDb()
+    backing.bindings = {
+      'wechat:900': 'shared-article',
+      'wechat_note:123': 'other-note',
+      'wechat_note:789': 'conflict-target',
+    }
+    backing.notesBySlug = {
+      'shared-article': 'shared note',
+      'conflict-source': 'source note',
+      'conflict-target': 'target note',
+    }
+    backing.snapshots = [
+      {
+        id: 'wx_long',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '900',
+        articleSlug: 'shared-article',
+        title: 'Long Article',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 200 },
+      },
+      {
+        id: 'wx_note_shared',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '123',
+        articleSlug: 'shared-article',
+        title: 'Shared Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 50 },
+      },
+      {
+        id: 'wx_note_conflict',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '789',
+        articleSlug: 'conflict-source',
+        title: 'Conflict Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 60 },
+      },
+    ]
+
+    globalThis.chrome = {
+      storage: {
+        local: {
+          get: async () => ({ c7sDb: structuredClone(backing) }),
+          set: async obj => {
+            if (obj.c7sDb) backing = structuredClone(obj.c7sDb)
+          },
+        },
+      },
+    }
+
+    await migrateLegacyNotesToPlatform(['123', '789'])
+    const extDb = await readLocalDb()
+    assert.equal(extDb.notesBySlug['shared-article'], 'shared note')
+    assert.equal(extDb.notesBySlug['other-note'], 'shared note')
+    assert.equal(extDb.notesBySlug['conflict-source'], 'source note')
+    assert.equal(extDb.notesBySlug['conflict-target'], 'target note')
+
+    // --- Mirror server/store.mjs ---
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-issue-39-'))
+    t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+    const store = new AnalyticsStore({ articlesDir: tmpDir, dataFile: join(tmpDir, 'metrics.json') })
+    const initial = store.readDb()
+    initial.bindings = structuredClone(backing.bindings)
+    initial.notesBySlug = {
+      'shared-article': 'shared note',
+      'conflict-source': 'source note',
+      'conflict-target': 'target note',
+    }
+    initial.snapshots = [
+      {
+        id: 'wx_long',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '900',
+        articleSlug: 'shared-article',
+        title: 'Long Article',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 200 },
+      },
+      {
+        id: 'wx_note_shared',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '123',
+        articleSlug: 'shared-article',
+        title: 'Shared Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 50 },
+      },
+      {
+        id: 'wx_note_conflict',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        source: 'extension',
+        platform: 'wechat',
+        platformArticleId: '789',
+        articleSlug: 'conflict-source',
+        title: 'Conflict Note',
+        publishedAt: '2026-12-18',
+        url: '',
+        metrics: { views: 60 },
+      },
+    ]
+    store.writeDb(initial)
+    store.ingest({
+      platform: 'wechat_note',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      items: [
+        { platformArticleId: '123', title: 'Shared Note', views: 80 },
+        { platformArticleId: '789', title: 'Conflict Note', views: 90 },
+      ],
+    })
+    const mirrorDb = store.readDb()
+    assert.equal(mirrorDb.notesBySlug['shared-article'], 'shared note')
+    assert.equal(mirrorDb.notesBySlug['other-note'], 'shared note')
+    assert.equal(mirrorDb.notesBySlug['conflict-source'], 'source note')
+    assert.equal(mirrorDb.notesBySlug['conflict-target'], 'target note')
+  })
 })

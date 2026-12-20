@@ -244,6 +244,7 @@ export class AnalyticsStore {
           delete db.bindings[oldKey1]
         }
       }
+      const noteMoves = []
       for (const snap of db.snapshots) {
         if (snap.platform !== 'wechat') continue
         const normId = normalizePlatformArticleId('wechat', snap.platformArticleId)
@@ -268,9 +269,23 @@ export class AnalyticsStore {
         }
         if (targetSlug !== oldSlug) {
           snap.articleSlug = targetSlug
-          if (db.notesBySlug[oldSlug] && !db.notesBySlug[targetSlug]) {
+          if (oldSlug && db.notesBySlug[oldSlug]) {
+            noteMoves.push([oldSlug, targetSlug])
+          }
+        }
+      }
+      if (noteMoves.length > 0) {
+        const stillReferenced = new Set([
+          ...db.snapshots.map(s => s.articleSlug).filter(Boolean),
+          ...Object.values(db.bindings).filter(Boolean),
+        ])
+        for (const [oldSlug, targetSlug] of noteMoves) {
+          if (!db.notesBySlug[oldSlug]) continue
+          if (!db.notesBySlug[targetSlug]) {
             db.notesBySlug[targetSlug] = db.notesBySlug[oldSlug]
-            delete db.notesBySlug[oldSlug]
+            if (!stillReferenced.has(oldSlug)) {
+              delete db.notesBySlug[oldSlug]
+            }
           }
         }
       }
