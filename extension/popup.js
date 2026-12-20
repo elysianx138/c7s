@@ -30,7 +30,8 @@ async function refreshStatus() {
 btnOpenDashboard.addEventListener('click', async () => {
   const [key] = await webKeys()
   const origin = key?.slice('c7sView:'.length)
-  const dashUrl = origin ? origin + (origin.startsWith('https:') ? '/c7s/' : '/') : chrome.runtime.getURL('dashboard.html')
+  const fallbackUrl = chrome.runtime.getURL('dashboard.html')
+  const dashUrl = origin ? origin + (origin.startsWith('https:') ? '/c7s/' : '/') : fallbackUrl
   const tabs = await chrome.tabs.query({ url: dashUrl })
   if (tabs.length > 0 && tabs[0].id) {
     await chrome.tabs.update(tabs[0].id, { active: true })
@@ -73,7 +74,7 @@ btnSync.addEventListener('click', async () => {
   }
   finally {
     btnSync.disabled = false
-    btnSync.textContent = '立即同步公众号数据'
+    btnSync.textContent = '立即同步微信数据'
     await refreshStatus()
   }
 })

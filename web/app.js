@@ -260,7 +260,12 @@ function renderQuadrantChart(articles) {
 
   if (pts.length === 0) {
     if (desc) desc.textContent = t('当前范围内暂无数据', 'No data in this range')
-    box.innerHTML = `<div class="empty-state">${t('当前时间范围内暂无同时包含阅读量与完读率的文章', 'No articles with both views and completion rate in this range')}</div>`
+    const emptyText = state.platform === 'wechat_channels'
+      ? t('当前时间范围内暂无视频播放数据', 'No video play data in this range')
+      : (state.platform === 'wechat_note'
+          ? t('当前时间范围内暂无贴图阅读数据', 'No image note view data in this range')
+          : t('当前时间范围内暂无同时包含阅读量与完读率的文章', 'No articles with both views and completion rate in this range'))
+    box.innerHTML = `<div class="empty-state">${emptyText}</div>`
     return
   }
 
@@ -488,7 +493,12 @@ function renderWechatTrendChart(scoped) {
   }
 
   if (series.length === 0) {
-    box.innerHTML = `<div class="empty-state" style="padding:28px 12px">${t('当前时间范围内暂无可读文章趋势', 'No article trend data in this range')}</div>`
+    const emptyTrend = isChannels
+      ? t('当前时间范围内暂无视频播放趋势', 'No video play trend in this range')
+      : (isNote
+          ? t('当前时间范围内暂无贴图阅读趋势', 'No image note trend in this range')
+          : t('当前时间范围内暂无可读文章趋势', 'No article trend data in this range'))
+    box.innerHTML = `<div class="empty-state" style="padding:28px 12px">${emptyTrend}</div>`
     return
   }
 
@@ -753,7 +763,10 @@ function renderBarChart(articles) {
     .slice(0, 7)
 
   if (top.length === 0) {
-    box.innerHTML = `<div class="empty-state">${t('当前时间范围内暂无阅读排行数据', 'No ranking data in this range')}</div>`
+    const emptyRank = state.platform === 'wechat_channels'
+      ? t('当前时间范围内暂无播放排行数据', 'No play ranking data in this range')
+      : t('当前时间范围内暂无阅读排行数据', 'No ranking data in this range')
+    box.innerHTML = `<div class="empty-state">${emptyRank}</div>`
     return
   }
 
