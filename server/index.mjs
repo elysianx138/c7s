@@ -25,13 +25,39 @@ const MIME = {
   '.ico': 'image/x-icon',
 }
 
-function sendJson(res, status, data) {
-  res.writeHead(status, {
-    'Content-Type': 'application/json; charset=utf-8',
-    'Access-Control-Allow-Origin': '*',
+function getAllowedCorsOrigin(req) {
+  const origin = req.headers.origin
+  if (!origin) return null
+  if (origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}`) {
+    return origin
+  }
+  if (/^(chrome|edge|moz)-extension:\/\/[a-z0-9-]+$/i.test(origin)) {
+    return origin
+  }
+  return null
+}
+
+function isAllowedHost(req) {
+  const reqHost = String(req.headers.host || '').trim().toLowerCase()
+  if (!reqHost) return true
+  return reqHost === `127.0.0.1:${port}` || reqHost === `localhost:${port}` || reqHost === '127.0.0.1' || reqHost === 'localhost'
+}
+
+function corsHeaders(allowedOrigin) {
+  if (!allowedOrigin) return {}
+  return {
+    'Access-Control-Allow-Origin': allowedOrigin,
+    'Vary': 'Origin',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
     'Access-Control-Allow-Headers': 'Content-Type',
+  }
+}
+
+function sendJson(res, status, data, allowedOrigin = null) {
+  res.writeHead(status, {
+    'Content-Type': 'application/json; charset=utf-8',
     'Cache-Control': 'no-store',
+    ...corsHeaders(allowedOrigin),
   })
   res.end(JSON.stringify(data))
 }
@@ -62,63 +88,72 @@ function readJsonBody(req) {
 const server = createServer(async (req, res) => {
   const url = new URL(req.url || '/', `http://${host}:${port}`)
   const { pathname } = url
+  const reqOrigin = req.headers.origin
+  const allowedOrigin = getAllowedCorsOrigin(req)
+
+  if (!isAllowedHost(req)) {
+    return sendJson(res, 403, { ok: false, error: 'Forbidden host' })
+  }
+
+  if (pathname.startsWith('/api/') && reqOrigin && !allowedOrigin) {
+    return sendJson(res, 403, { ok: false, error: 'Forbidden cross-origin request' })
+  }
 
   if (req.method === 'OPTIONS') {
-    res.writeHead(204, {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type',
-    })
+    if (reqOrigin && !allowedOrigin) {
+      return sendJson(res, 403, { ok: false, error: 'Forbidden cross-origin request' })
+    }
+    res.writeHead(204, corsHeaders(allowedOrigin))
     return res.end()
   }
 
   try {
     if (pathname === '/api/health' && req.method === 'GET') {
-      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', 'Access-Control-Allow-Origin': '*' })
+      res.writeHead(200, { 'Content-Type': 'text/plain; charset=utf-8', ...corsHeaders(allowedOrigin) })
       return res.end('doocs-analytics-hub')
     }
 
     if (pathname === '/api/dashboard' && req.method === 'GET') {
       const platform = url.searchParams.get('platform') || 'all'
-      return sendJson(res, 200, store.getDashboardSummary({ platform }))
+      return sendJson(res, 200, store.getDashboardSummary({ platform }), allowedOrigin)
     }
 
     if (pathname === '/api/articles' && req.method === 'GET') {
-      return sendJson(res, 200, { articles: store.scanLocalArticles() })
+      return sendJson(res, 200, { articles: store.scanLocalArticles() }, allowedOrigin)
     }
 
     if (pathname === '/api/ingest' && req.method === 'POST') {
       const body = await readJsonBody(req)
       const result = store.ingest(body)
-      return sendJson(res, 200, result)
+      return sendJson(res, 200, result, allowedOrigin)
     }
 
     if (pathname === '/api/bind' && req.method === 'POST') {
       const body = await readJsonBody(req)
       if (!body.platform || !body.platformArticleId || !body.articleSlug) {
-        return sendJson(res, 400, { ok: false, error: 'Missing platform, platformArticleId, or articleSlug' })
+        return sendJson(res, 400, { ok: false, error: 'Missing platform, platformArticleId, or articleSlug' }, allowedOrigin)
       }
-      return sendJson(res, 200, store.bindArticle(body))
+      return sendJson(res, 200, store.bindArticle(body), allowedOrigin)
     }
 
     if (pathname === '/api/note' && req.method === 'POST') {
       const body = await readJsonBody(req)
       if (!body.articleSlug) {
-        return sendJson(res, 400, { ok: false, error: 'Missing articleSlug' })
+        return sendJson(res, 400, { ok: false, error: 'Missing articleSlug' }, allowedOrigin)
       }
-      return sendJson(res, 200, store.saveNote(body))
+      return sendJson(res, 200, store.saveNote(body), allowedOrigin)
     }
 
     if (pathname === '/api/export' && req.method === 'GET') {
-      return sendJson(res, 200, store.readDb())
+      return sendJson(res, 200, store.readDb(), allowedOrigin)
     }
 
     if (pathname === '/api/demo/seed' && req.method === 'POST') {
-      return sendJson(res, 200, store.seedDemoData())
+      return sendJson(res, 200, store.seedDemoData(), allowedOrigin)
     }
 
     if (pathname === '/api/demo/clear' && req.method === 'POST') {
-      return sendJson(res, 200, store.clearDemoData())
+      return sendJson(res, 200, store.clearDemoData(), allowedOrigin)
     }
 
     if (pathname === '/api/debug-schema' && req.method === 'POST') {
@@ -126,7 +161,7 @@ const server = createServer(async (req, res) => {
       const dataDir = join(hubRoot, 'data')
       mkdirSync(dataDir, { recursive: true })
       writeFileSync(join(dataDir, 'last-wechat-schema.json'), JSON.stringify(body, null, 2), 'utf8')
-      return sendJson(res, 200, { ok: true })
+      return sendJson(res, 200, { ok: true }, allowedOrigin)
     }
 
     if (pathname === '/api/debug-capture' && req.method === 'POST') {
@@ -146,7 +181,7 @@ const server = createServer(async (req, res) => {
       entries.unshift({ at: new Date().toISOString(), ...body })
       entries = entries.slice(0, 30)
       writeFileSync(captureFile, JSON.stringify(entries, null, 2), 'utf8')
-      return sendJson(res, 200, { ok: true, count: entries.length })
+      return sendJson(res, 200, { ok: true, count: entries.length }, allowedOrigin)
     }
 
     // Serve static dashboard frontend
@@ -161,10 +196,10 @@ const server = createServer(async (req, res) => {
       return res.end(readFileSync(filePath))
     }
 
-    sendJson(res, 404, { ok: false, error: 'Not found' })
+    sendJson(res, 404, { ok: false, error: 'Not found' }, allowedOrigin)
   }
   catch (err) {
-    sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) })
+    sendJson(res, 400, { ok: false, error: err instanceof Error ? err.message : String(err) }, allowedOrigin)
   }
 })
 

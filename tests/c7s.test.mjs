@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { after, describe, it } from 'node:test'
@@ -2030,5 +2030,80 @@ describe('Issue regressions (#5, #6, #7)', () => {
     const sample = '同步成功：44 篇长文（44 篇有阅读） + 3 篇贴图 + 画像 · 收益 ¥10.87'
     assert.equal(formatZh(sample), sample)
     assert.equal(formatEn(sample), 'Synced: 44 articles (44 with views) + 3 notes + audience · rev ¥10.87')
+  })
+
+  it('#24-#26,#34,#35 hardens mirror CORS, corrupted DB protection, cross-process locking, fuzzy binding, and MCP schema validation', async t => {
+    const { AnalyticsStore } = await import('../server/store.mjs')
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-mirror-safety-'))
+    t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+    const dataFile = join(tmpDir, 'metrics.json')
+    const articlesDir = join(tmpDir, 'articles')
+    mkdirSync(join(articlesDir, 'my-article'), { recursive: true })
+    writeFileSync(join(articlesDir, 'my-article', 'article.json'), JSON.stringify({ title: 'Same Title Post' }))
+    const store = new AnalyticsStore({ articlesDir, dataFile })
+
+    // #34: two distinct platformArticleIds with same title must NOT merge into one local slug
+    store.ingest({
+      platform: 'x',
+      items: [
+        { platformArticleId: '101', title: 'Same Title Post', views: 1 },
+        { platformArticleId: '102', title: 'Same Title Post', views: 2 },
+      ],
+    })
+    const summary34 = store.getDashboardSummary({ platform: 'x' })
+    assert.equal(summary34.articles.length, 2)
+    assert.equal(summary34.kpi.totalViews, 3)
+
+    // #26: two concurrent child processes writing notes must not lose updates
+    const writer = (slug, note) => new Promise((resolve, reject) => {
+      const code = `import { AnalyticsStore } from ${JSON.stringify(new URL('../server/store.mjs', import.meta.url).href)}; const s = new AnalyticsStore({ articlesDir: ${JSON.stringify(articlesDir)}, dataFile: ${JSON.stringify(dataFile)} }); for (let i = 0; i < 8; i++) s.saveNote({ articleSlug: '${slug}-' + i, note: '${note}-' + i })`
+      const child = spawn(process.execPath, ['--input-type=module', '-e', code], { stdio: 'inherit' })
+      child.on('exit', code => (code === 0 ? resolve() : reject(new Error(`exit ${code}`))))
+    })
+    await Promise.all([writer('a', 'na'), writer('b', 'nb')])
+    const db26 = store.readDb()
+    for (let i = 0; i < 8; i++) {
+      assert.equal(db26.notesBySlug[`a-${i}`], `na-${i}`)
+      assert.equal(db26.notesBySlug[`b-${i}`], `nb-${i}`)
+    }
+
+    // #25: corrupted JSON must throw instead of silently returning emptyDb and overwriting data
+    writeFileSync(dataFile, '{corrupted json', 'utf8')
+    assert.throws(() => store.readDb(), /Corrupted database JSON/)
+    assert.throws(() => store.saveNote({ articleSlug: 'x', note: 'keep' }), /Corrupted database JSON/)
+    assert.equal(readFileSync(dataFile, 'utf8'), '{corrupted json')
+
+    // #24: server/index.mjs rejects untrusted cross-origin /api/* requests with 403 and allows chrome-extension://
+    const port = 18810 + Math.floor(Math.random() * 500)
+    const mirror = spawn(process.execPath, [join(repoRoot, 'server/index.mjs')], {
+      env: { ...process.env, ANALYTICS_PORT: String(port), ANALYTICS_DB: join(tmpDir, 'http-metrics.json'), ARTICLES_DIR: articlesDir },
+      stdio: 'ignore',
+    })
+    t.after(() => mirror.kill())
+    await new Promise(resolve => setTimeout(resolve, 350))
+    const evilRes = await fetch(`http://127.0.0.1:${port}/api/export`, { headers: { Origin: 'https://evil.example' } })
+    assert.equal(evilRes.status, 403)
+    const extRes = await fetch(`http://127.0.0.1:${port}/api/health`, { headers: { Origin: 'chrome-extension://abcdef' } })
+    assert.equal(extRes.status, 200)
+    assert.equal(extRes.headers.get('access-control-allow-origin'), 'chrome-extension://abcdef')
+
+    // #35: MCP save_article_note rejects missing note instead of clearing existing note
+    const mcpData = join(tmpDir, 'mcp-metrics.json')
+    const mcpStore = new AnalyticsStore({ articlesDir, dataFile: mcpData })
+    mcpStore.saveNote({ articleSlug: 'demo-slug', note: 'preserve me' })
+    const mcp = spawn(process.execPath, [join(repoRoot, 'server/mcp.mjs')], {
+      env: { ...process.env, C7S_DATA_FILE: mcpData, ARTICLES_DIR: articlesDir },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    t.after(() => mcp.kill())
+    let out = ''
+    mcp.stdout.on('data', chunk => { out += chunk.toString('utf8') })
+    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'save_article_note', arguments: { articleSlug: 'demo-slug' } } }) + '\n')
+    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'save_article_note', arguments: { articleSlug: 'demo-slug', note: '' } } }) + '\n')
+    await new Promise(resolve => setTimeout(resolve, 300))
+    const lines = out.trim().split('\n').map(l => JSON.parse(l))
+    assert.ok(lines[0].error || lines[0].result?.isError)
+    assert.equal(lines[1].error, undefined)
+    assert.equal(mcpStore.readDb().notesBySlug['demo-slug'], undefined)
   })
 })
