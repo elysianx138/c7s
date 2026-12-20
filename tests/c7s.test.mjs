@@ -1429,4 +1429,65 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.match(connectSrc, /wechat_note:\s*'贴图号'/)
     assert.match(connectSrc, /wechat_channels:\s*'视频号'/)
   })
+
+  it('#16-#18 supports mirror platforms + legacy migration, surfaces partial sync messages, and validates fansNum', async t => {
+    const { parseChannelsAudience } = await import('../extension/channels-adapter.js')
+    const { source } = await import('../extension/dashboard-source.js')
+
+    // #18: missing/null/empty/object/invalid fansNum return null, while valid 0 and '0' are accepted
+    for (const bad of [undefined, null, '', '   ', {}, [], 'NaN', -1]) {
+      assert.equal(parseChannelsAudience({ errCode: 0, data: { fansNum: bad } }, null), null)
+    }
+    assert.equal(parseChannelsAudience({ errCode: 0, data: {} }, null), null)
+    assert.equal(parseChannelsAudience({ errCode: 0, data: { fansNum: 0 } }, null).totalFollowers, 0)
+    assert.equal(parseChannelsAudience({ errCode: 0, data: { fansNum: '0' } }, null).totalFollowers, 0)
+
+    // #16: AnalyticsStore accepts wechat_note & wechat_channels and migrates legacy wechat note snapshots
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-mirror-'))
+    t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+    const store = new AnalyticsStore({ articlesDir: tmpDir, dataFile: join(tmpDir, 'metrics.json') })
+    store.ingest({
+      platform: 'wechat',
+      capturedAt: '2026-12-19T00:00:00.000Z',
+      items: [{ platformArticleId: '777', title: 'Legacy Note', views: 25 }],
+    })
+    store.saveNote({ articleSlug: 'ext:wechat:777', note: 'mirror note' })
+    store.ingest({
+      platform: 'wechat_note',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      items: [{ platformArticleId: '777', title: 'Legacy Note', views: 40 }],
+    })
+    store.ingest({
+      platform: 'wechat_channels',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      items: [{ platformArticleId: 'ch_1', title: 'Mirror Video', views: 120 }],
+      audience: { totalFollowers: 15, netGain30d: 3 },
+    })
+    const db = store.readDb()
+    assert.equal(db.snapshots.filter(s => s.platform === 'wechat' && s.platformArticleId === '777').length, 0)
+    assert.equal(db.snapshots.filter(s => s.platform === 'wechat_note' && s.platformArticleId === '777').length, 2)
+    assert.equal(db.notesBySlug['ext:wechat_note:777'], 'mirror note')
+    assert.equal(db.snapshots.filter(s => s.platform === 'wechat_channels').length, 1)
+
+    // #17: dashboard-source preserves partial/truncation warning messages when result.ok is true
+    const prevChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    t.after(() => {
+      if (prevChrome) Object.defineProperty(globalThis, 'chrome', prevChrome)
+      else delete globalThis.chrome
+    })
+    globalThis.chrome = {
+      permissions: { contains: async () => true },
+      runtime: {
+        sendMessage: async () => ({ ok: true, truncated: true, message: '仅同步前 20 条，粉丝数据未更新' }),
+      },
+    }
+    const partial = await source.sync('wechat_channels')
+    assert.equal(partial.refresh, true)
+    assert.equal(partial.message, '仅同步前 20 条，粉丝数据未更新')
+
+    globalThis.chrome.runtime.sendMessage = async () => ({ ok: true, truncated: false, audienceUpdated: true, message: 'ok' })
+    const clean = await source.sync('wechat_channels')
+    assert.equal(clean.refresh, true)
+    assert.equal(clean.message, '')
+  })
 })

@@ -60,7 +60,12 @@ export function parseChannelsPostList(json) {
 export function parseChannelsAudience(totalJson, trendJson) {
   const hasTotal = totalJson?.errCode === 0 && totalJson?.data && typeof totalJson.data === 'object'
   if (!hasTotal) return null
-  const totalFollowers = toNumber(totalJson.data.fansNum)
+  const rawFans = totalJson.data.fansNum
+  const validFans = (typeof rawFans === 'number' || (typeof rawFans === 'string' && rawFans.trim() !== ''))
+    && Number.isFinite(Number(rawFans))
+    && Number(rawFans) >= 0
+  if (!validFans) return null
+  const totalFollowers = Number(rawFans)
   const hasTrend = trendJson?.errCode === 0 && Array.isArray(trendJson?.data?.netAdd)
   let netGain30d
   if (hasTrend) {
@@ -171,13 +176,15 @@ export async function syncChannels(source = 'extension', { hubUrl = '', pageSize
 
   const localResult = await ingestLocalPayload(payload)
 
+  let mirrorWarning = ''
   if (hubUrl) {
     try {
-      await fetch(`${hubUrl.replace(/\/$/, '')}/api/ingest`, {
+      const mRes = await fetch(`${hubUrl.replace(/\/$/, '')}/api/ingest`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       })
+      if (!mRes.ok) mirrorWarning = `本地镜像写入失败（HTTP ${mRes.status}）`
     }
     catch {}
   }
@@ -193,6 +200,7 @@ export async function syncChannels(source = 'extension', { hubUrl = '', pageSize
   if (truncated) {
     notes.push(totalCount > 0 ? `仅同步前 ${allItems.length}/${totalCount} 条` : `仅同步前 ${allItems.length} 条，仍有更早视频未拉取`)
   }
+  if (mirrorWarning) notes.push(mirrorWarning)
   const status = {
     ok: true,
     at: capturedAt,
@@ -200,7 +208,7 @@ export async function syncChannels(source = 'extension', { hubUrl = '', pageSize
     accepted: localResult.accepted,
     truncated,
     totalCount,
-    audienceUpdated: Boolean(audience),
+    audienceUpdated: Boolean(audience) && !mirrorWarning,
     message: `视频号同步成功：${localResult.accepted} 条视频 · ${notes.join(' · ')}`,
   }
   await chrome.storage.local.set({ lastChannelsSync: status })

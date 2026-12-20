@@ -44,7 +44,11 @@ async function sync(platform, includeX = false) {
     ? 'SYNC_X'
     : (platform === 'wechat_channels' ? 'SYNC_CHANNELS' : 'SYNC_NOW')
   const result = await send(msgType)
-  return { refresh: Boolean(result.ok), message: result.ok ? '' : result.message || '同步失败' }
+  const partial = Boolean(result.truncated || result.audienceUpdated === false)
+  return {
+    refresh: Boolean(result.ok),
+    message: result.ok ? (partial ? result.message || '' : '') : result.message || '同步失败',
+  }
 }
 
 function initialPlatform() {
