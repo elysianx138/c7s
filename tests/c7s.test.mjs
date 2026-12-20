@@ -2031,4 +2031,62 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.equal(formatZh(sample), sample)
     assert.equal(formatEn(sample), 'Synced: 44 articles (44 with views) + 3 notes + audience · rev ¥10.87')
   })
+
+  it('#29,#33 validates imported backup snapshots and migrates legacy _1 notes/bindings', async () => {
+    const { importLocalDbBackup, getLocalDashboardSummary, readLocalDb } = await import('../extension/local-store.js')
+    const prevChrome = globalThis.chrome
+    const mem = {}
+    globalThis.chrome = {
+      storage: {
+        local: {
+          async get(keys) {
+            if (typeof keys === 'string') return { [keys]: mem[keys] }
+            return { ...mem }
+          },
+          async set(obj) { Object.assign(mem, obj) },
+        },
+      },
+    }
+    try {
+      await importLocalDbBackup({
+        snapshots: [{
+          platform: 'wechat',
+          platformArticleId: '42_1',
+          articleSlug: 'ext:wechat:42_1',
+          title: 'Legacy Single Post',
+          capturedAt: '2026-12-19T00:00:00.000Z',
+          metrics: { views: 100 },
+        }],
+        bindings: { 'wechat:42_1': 'custom-slug' },
+        notesBySlug: { 'ext:wechat:42_1': 'old memo' },
+      })
+      const db = await readLocalDb()
+      assert.equal(db.bindings['wechat:42'], 'custom-slug')
+      assert.equal(db.bindings['wechat:42_1'], undefined)
+      assert.equal(db.notesBySlug['ext:wechat:42'], 'old memo')
+      const summary = await getLocalDashboardSummary({ platform: 'wechat' })
+      assert.equal(summary.articles[0].note, 'old memo')
+
+      // #29: invalid snapshot (metrics: null) must reject and preserve existing DB
+      await assert.rejects(
+        () => importLocalDbBackup({
+          snapshots: [{
+            platform: 'wechat',
+            platformArticleId: '99',
+            articleSlug: 'ext:wechat:99',
+            title: 'Bad',
+            capturedAt: '2026-12-20T00:00:00.000Z',
+            metrics: null,
+          }],
+        }),
+        /metrics/,
+      )
+      const afterDb = await readLocalDb()
+      assert.equal(afterDb.snapshots.length, 1)
+      assert.equal(afterDb.snapshots[0].platformArticleId, '42')
+    }
+    finally {
+      globalThis.chrome = prevChrome
+    }
+  })
 })
