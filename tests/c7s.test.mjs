@@ -2073,19 +2073,111 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.throws(() => store.saveNote({ articleSlug: 'x', note: 'keep' }), /Corrupted database JSON/)
     assert.equal(readFileSync(dataFile, 'utf8'), '{corrupted json')
 
-    // #24: server/index.mjs rejects untrusted cross-origin /api/* requests with 403 and allows chrome-extension://
+    // #24 & #44: reject arbitrary websites AND unauthorized browser extensions; allow explicitly configured origin + token
     const port = 18810 + Math.floor(Math.random() * 500)
+    const allowedExtOrigin = 'chrome-extension://c7s-allowed-id'
     const mirror = spawn(process.execPath, [join(repoRoot, 'server/index.mjs')], {
-      env: { ...process.env, ANALYTICS_PORT: String(port), ANALYTICS_DB: join(tmpDir, 'http-metrics.json'), ARTICLES_DIR: articlesDir },
+      env: {
+        ...process.env,
+        ANALYTICS_PORT: String(port),
+        ANALYTICS_DB: join(tmpDir, 'http-metrics.json'),
+        ARTICLES_DIR: articlesDir,
+        C7S_ALLOWED_ORIGINS: allowedExtOrigin,
+        C7S_MIRROR_TOKEN: 'secret-mirror-token',
+      },
       stdio: 'ignore',
     })
     t.after(() => mirror.kill())
     await new Promise(resolve => setTimeout(resolve, 350))
     const evilRes = await fetch(`http://127.0.0.1:${port}/api/export`, { headers: { Origin: 'https://evil.example' } })
     assert.equal(evilRes.status, 403)
-    const extRes = await fetch(`http://127.0.0.1:${port}/api/health`, { headers: { Origin: 'chrome-extension://abcdef' } })
-    assert.equal(extRes.status, 200)
-    assert.equal(extRes.headers.get('access-control-allow-origin'), 'chrome-extension://abcdef')
+    const otherExtRes = await fetch(`http://127.0.0.1:${port}/api/export`, { headers: { Origin: 'chrome-extension://other-extension-id' } })
+    assert.equal(otherExtRes.status, 403)
+    const otherExtWrite = await fetch(`http://127.0.0.1:${port}/api/note`, {
+      method: 'POST',
+      headers: { Origin: 'chrome-extension://other-extension-id', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ articleSlug: 'x', note: 'pwn' }),
+    })
+    assert.equal(otherExtWrite.status, 403)
+    const noTokenRes = await fetch(`http://127.0.0.1:${port}/api/export`, { headers: { Origin: allowedExtOrigin } })
+    assert.equal(noTokenRes.status, 401)
+    const okRes = await fetch(`http://127.0.0.1:${port}/api/health`, { headers: { Origin: allowedExtOrigin } })
+    assert.equal(okRes.status, 200)
+    assert.equal(okRes.headers.get('access-control-allow-origin'), allowedExtOrigin)
+    const okExport = await fetch(`http://127.0.0.1:${port}/api/export`, {
+      headers: { Origin: allowedExtOrigin, Authorization: 'Bearer secret-mirror-token' },
+    })
+    assert.equal(okExport.status, 200)
+
+    // #43: legacy auto-matched snapshot without manual binding preserves unique slug on re-sync;
+    // ambiguous shared slug does NOT merge distinct IDs
+    const upgradeDb = join(tmpDir, 'upgrade-metrics.json')
+    const upgradeStore = new AnalyticsStore({ articlesDir, dataFile: upgradeDb })
+    upgradeStore.writeDb({
+      version: 2,
+      updatedAt: '2026-12-19T00:00:00.000Z',
+      syncLogs: [],
+      bindings: {},
+      notesBySlug: { 'my-article': 'legacy memo' },
+      audienceByPlatform: {},
+      revenueByPlatform: {},
+      snapshots: [
+        {
+          id: 'old-123',
+          capturedAt: '2026-12-19T00:00:00.000Z',
+          source: 'extension',
+          platform: 'wechat',
+          platformArticleId: '123',
+          articleSlug: 'my-article',
+          title: 'Same Title Post',
+          publishedAt: '2026-12-18',
+          url: '',
+          metrics: { views: 50 },
+        },
+        {
+          id: 'old-amb-1',
+          capturedAt: '2026-12-19T00:00:00.000Z',
+          source: 'extension',
+          platform: 'x',
+          platformArticleId: '201',
+          articleSlug: 'ambiguous-slug',
+          title: 'Dup A',
+          publishedAt: '2026-12-18',
+          url: '',
+          metrics: { views: 10 },
+        },
+        {
+          id: 'old-amb-2',
+          capturedAt: '2026-12-19T00:00:00.000Z',
+          source: 'extension',
+          platform: 'x',
+          platformArticleId: '202',
+          articleSlug: 'ambiguous-slug',
+          title: 'Dup B',
+          publishedAt: '2026-12-18',
+          url: '',
+          metrics: { views: 20 },
+        },
+      ],
+    })
+    upgradeStore.ingest({
+      platform: 'wechat',
+      items: [{ platformArticleId: '123', title: 'Same Title Post', views: 80 }],
+    })
+    const wxSummary = upgradeStore.getDashboardSummary({ platform: 'wechat' })
+    assert.equal(wxSummary.articles.length, 1)
+    assert.equal(wxSummary.articles[0].slug, 'my-article')
+    assert.equal(wxSummary.articles[0].totals.views, 80)
+    assert.equal(wxSummary.articles[0].note, 'legacy memo')
+
+    const ambRes = upgradeStore.ingest({
+      platform: 'x',
+      items: [
+        { platformArticleId: '201', title: 'Dup A', views: 15 },
+        { platformArticleId: '202', title: 'Dup B', views: 25 },
+      ],
+    })
+    assert.deepEqual(ambRes.matchedSlugs, ['ext:x:201', 'ext:x:202'])
 
     // #35: MCP save_article_note rejects missing note instead of clearing existing note
     const mcpData = join(tmpDir, 'mcp-metrics.json')

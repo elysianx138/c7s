@@ -1,4 +1,5 @@
 import { createServer } from 'node:http'
+import { timingSafeEqual } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -25,16 +26,34 @@ const MIME = {
   '.ico': 'image/x-icon',
 }
 
+const allowedExtensionOrigins = new Set(
+  String(process.env.C7S_ALLOWED_ORIGINS || '')
+    .split(',')
+    .map(s => s.trim())
+    .filter(s => /^(chrome|edge|moz)-extension:\/\/[a-z0-9-]+$/i.test(s)),
+)
+const mirrorToken = String(process.env.C7S_MIRROR_TOKEN || '').trim()
+
 function getAllowedCorsOrigin(req) {
   const origin = req.headers.origin
   if (!origin) return null
   if (origin === `http://127.0.0.1:${port}` || origin === `http://localhost:${port}`) {
     return origin
   }
-  if (/^(chrome|edge|moz)-extension:\/\/[a-z0-9-]+$/i.test(origin)) {
+  if (allowedExtensionOrigins.has(origin)) {
     return origin
   }
   return null
+}
+
+function isAuthorizedRequest(req) {
+  if (!mirrorToken) return true
+  const auth = String(req.headers.authorization || '')
+  if (!auth.startsWith('Bearer ')) return false
+  const provided = Buffer.from(auth.slice(7))
+  const expected = Buffer.from(mirrorToken)
+  if (provided.length !== expected.length) return false
+  return timingSafeEqual(provided, expected)
 }
 
 function isAllowedHost(req) {
@@ -49,7 +68,7 @@ function corsHeaders(allowedOrigin) {
     'Access-Control-Allow-Origin': allowedOrigin,
     'Vary': 'Origin',
     'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-    'Access-Control-Allow-Headers': 'Content-Type',
+    'Access-Control-Allow-Headers': 'Content-Type, Authorization',
   }
 }
 
@@ -105,6 +124,10 @@ const server = createServer(async (req, res) => {
     }
     res.writeHead(204, corsHeaders(allowedOrigin))
     return res.end()
+  }
+
+  if (pathname.startsWith('/api/') && pathname !== '/api/health' && !isAuthorizedRequest(req)) {
+    return sendJson(res, 401, { ok: false, error: 'Unauthorized mirror request' }, allowedOrigin)
   }
 
   try {

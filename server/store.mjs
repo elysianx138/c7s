@@ -211,11 +211,30 @@ export class AnalyticsStore {
     return articles.sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
   }
 
-  matchArticleSlug(item, localArticles, bindings) {
+  matchArticleSlug(item, localArticles, bindings, existingSnapshots = []) {
     const bindingKey = `${item.platform}:${item.platformArticleId}`
     if (bindings[bindingKey]) return bindings[bindingKey]
     if (item.articleSlug && localArticles.some(a => a.slug === item.articleSlug)) {
       return item.articleSlug
+    }
+    // Preserve legacy unique slug association for already-ingested IDs without merging distinct IDs
+    const matchingSlugs = new Set()
+    for (const snap of existingSnapshots) {
+      if (snap.platform !== item.platform) continue
+      const normId = normalizePlatformArticleId(snap.platform, snap.platformArticleId)
+      if (normId === item.platformArticleId && snap.articleSlug) {
+        matchingSlugs.add(snap.articleSlug)
+      }
+    }
+    if (matchingSlugs.size === 1) {
+      const [histSlug] = matchingSlugs
+      const sharedWithOtherId = existingSnapshots.some((snap) => {
+        if (snap.platform !== item.platform || snap.articleSlug !== histSlug) return false
+        return normalizePlatformArticleId(snap.platform, snap.platformArticleId) !== item.platformArticleId
+      })
+      if (!sharedWithOtherId) {
+        return histSlug
+      }
     }
     return `ext:${item.platform}:${item.platformArticleId}`
   }
@@ -353,6 +372,7 @@ export class AnalyticsStore {
         { platform, platformArticleId, title: raw.title, articleSlug: raw.articleSlug },
         localArticles,
         db.bindings,
+        db.snapshots,
       )
       const metrics = {
         views: toNumber(raw.views ?? raw.metrics?.views),
