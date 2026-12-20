@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>c7s · 创作者本地数据看板</title>
-  <link rel="stylesheet" href="styles.css?v=8746e0ead7f1" />
+  <link rel="stylesheet" href="styles.css?v=de6e73334257" />
 </head>
 <body>
   <header class="topbar">
@@ -20,7 +20,7 @@
         <span class="brand-tag">示例数据 · Demo</span>
       </div>
       <nav class="platform-tabs" id="platformTabs" aria-label="平台切换">
-        <button class="tab active" data-platform="wechat">公众号</button>
+        <button class="tab active" data-platform="wechat">微信</button>
         <button class="tab" data-platform="x">𝕏</button>
         <button class="tab" data-platform="overview">总览</button>
       </nav>
@@ -99,6 +99,13 @@
   <p lang="en">Once connected, ask which older posts are gaining views.</p>
 </dialog>
 
+
+  <nav class="wechat-subnav container" id="wechatSubTabs" aria-label="微信内容形态">
+    <button class="sub-tab active" data-subplatform="wechat">长文</button>
+    <button class="sub-tab" data-subplatform="wechat_note">贴图号</button>
+    <button class="sub-tab" data-subplatform="wechat_channels">视频号</button>
+    <span class="subnav-hint">长文、贴图号与视频号数据独立统计，不合并失真</span>
+  </nav>
 
   <section class="container hidden" id="overviewSection"></section>
 
@@ -342,6 +349,6 @@
 
   <div class="tooltip hidden" id="chartTooltip"></div>
 
-  <script type="module" src="app.js?v=8746e0ead7f1"></script>
+  <script type="module" src="app.js?v=de6e73334257"></script>
 </body>
 </html>

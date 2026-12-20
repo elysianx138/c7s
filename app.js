@@ -1,9 +1,12 @@
-import { source } from './dashboard-source.js?v=8746e0ead7f1'
+import { source } from './dashboard-source.js?v=de6e73334257'
 
 const state = {
-  platform: source.initialPlatform?.() ?? (['wechat', 'x', 'overview'].includes(localStorage.getItem('c7s-platform'))
+  platform: source.initialPlatform?.() ?? (['wechat', 'wechat_note', 'wechat_channels', 'x', 'overview'].includes(localStorage.getItem('c7s-platform'))
     ? localStorage.getItem('c7s-platform')
     : 'wechat'),
+  lastWechatTab: ['wechat', 'wechat_note', 'wechat_channels'].includes(localStorage.getItem('c7s-platform'))
+    ? localStorage.getItem('c7s-platform')
+    : 'wechat',
   range: 'all', // 'all' | '30d' | '7d'
   postType: 'non_reply', // 'non_reply' | 'all' | 'original' | 'thread' | 'quote' | 'reply'
   query: '',
@@ -19,7 +22,7 @@ const state = {
   privacy: localStorage.getItem('c7s-privacy') === 'on',
   expandedSlug: null,
   data: null,
-  overviewData: { wechat: null, x: null },
+  overviewData: { wechat: null, wechat_note: null, wechat_channels: null, x: null },
   lastSignature: '',
   scopedArticles: [],
 }
@@ -33,6 +36,16 @@ function getRangeLabel(platform, range) {
     if (range === '7d') return t('近 7 天', 'Last 7D')
     return t('全部帖子', 'All Posts')
   }
+  if (platform === 'wechat_note') {
+    if (range === '30d') return t('近 30 天贴图', 'Last 30D')
+    if (range === '7d') return t('近 7 天贴图', 'Last 7D')
+    return t('全部贴图', 'All Notes')
+  }
+  if (platform === 'wechat_channels') {
+    if (range === '30d') return t('近 30 天视频', 'Last 30D')
+    if (range === '7d') return t('近 7 天视频', 'Last 7D')
+    return t('全部视频', 'All Videos')
+  }
   if (range === '30d') return t('近 30 天发文', 'Last 30D')
   if (range === '7d') return t('近 7 天发文', 'Last 7D')
   return t('全部文章', 'All Posts')
@@ -40,6 +53,8 @@ function getRangeLabel(platform, range) {
 
 function getPlatformName(p) {
   if (p === 'wechat') return t('公众号', 'WeChat')
+  if (p === 'wechat_note') return t('贴图号', 'Image Note')
+  if (p === 'wechat_channels') return t('视频号', 'Channels')
   if (p === 'x') return '𝕏'
   return p
 }
@@ -244,7 +259,13 @@ function renderQuadrantChart(articles) {
   const pts = (articles || []).filter(a => Number(a.totals?.views || 0) > 0 && Number(a.totals?.completionRate || 0) > 0)
 
   if (pts.length === 0) {
-    box.innerHTML = `<div class="empty-state">${t('当前时间范围内暂无同时包含阅读量与完读率的文章', 'No articles with both views and completion rate in this range')}</div>`
+    if (desc) desc.textContent = t('当前范围内暂无数据', 'No data in this range')
+    const emptyText = state.platform === 'wechat_channels'
+      ? t('当前时间范围内暂无视频播放数据', 'No video play data in this range')
+      : (state.platform === 'wechat_note'
+          ? t('当前时间范围内暂无贴图阅读数据', 'No image note view data in this range')
+          : t('当前时间范围内暂无同时包含阅读量与完读率的文章', 'No articles with both views and completion rate in this range'))
+    box.innerHTML = `<div class="empty-state">${emptyText}</div>`
     return
   }
 
@@ -396,7 +417,7 @@ function renderRevenueChart(revenue) {
     <circle class="rev-col" data-idx="${i}" cx="${cxOf(i)}" cy="${yExp(Number(d.exposureCount || 0))}" r="4" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.8" />
   `).join('')
 
-  const step = daily.length > 10 ? 2 : 1
+  const step = Math.max(1, Math.ceil(daily.length / 7))
   const xLabels = daily.map((d, i) => {
     const isLast = i === daily.length - 1
     if (!isLast && (i % step !== 0 || (daily.length - 1 - i) < step)) return ''
@@ -448,21 +469,36 @@ function renderWechatTrendChart(scoped) {
   const series = [...dayMap.values()].sort((a, b) => a.date.localeCompare(b.date)).slice(-14)
   const totalV = series.reduce((s, d) => s + d.views, 0)
 
-  if (titleEl) titleEl.textContent = t('文章阅读与互动趋势', 'Article Views & Engagement Trend')
+  const isChannels = state.platform === 'wechat_channels'
+  const isNote = state.platform === 'wechat_note'
+  const itemUnit = isChannels ? t('视频', 'Video') : (isNote ? t('贴图', 'Note') : t('文章', 'Article'))
+  const viewUnit = isChannels ? t('播放', 'Plays') : t('阅读', 'Views')
+  if (titleEl) {
+    titleEl.textContent = isChannels
+      ? t('视频播放与互动趋势', 'Video Plays & Engagement Trend')
+      : (isNote ? t('贴图阅读与互动趋势', 'Note Views & Engagement Trend') : t('文章阅读与互动趋势', 'Article Views & Engagement Trend'))
+  }
   if (badge) {
-    badge.textContent = isEn() ? `${fmtNum(totalV)} Views` : `${fmtNum(totalV)} 阅读`
+    badge.textContent = `${fmtNum(totalV)} ${viewUnit}`
     badge.className = 'badge badge-wechat'
   }
   if (meta) {
     meta.textContent = series.length > 0
       ? (isEn()
-          ? `By publish date (last ${series.length} publishing days · Bars: views / Line: eng.)`
-          : `按文章发布日统计（最近 ${series.length} 个发文日 · 柱状阅读 / 折线互动）`)
-      : t('当前时间范围内暂无有阅读数据的发布日', 'No publishing days with views in this range')
+          ? `By publish date (last ${series.length} publishing days · Bars: ${viewUnit.toLowerCase()} / Line: eng.)`
+          : `按${itemUnit}发布日统计（最近 ${series.length} 个发布日 · 柱状${viewUnit} / 折线互动）`)
+      : (isEn()
+          ? `No publishing days with ${viewUnit.toLowerCase()} in this range`
+          : `当前时间范围内暂无有${viewUnit}数据的发布日`)
   }
 
   if (series.length === 0) {
-    box.innerHTML = `<div class="empty-state" style="padding:28px 12px">${t('当前时间范围内暂无可读文章趋势', 'No article trend data in this range')}</div>`
+    const emptyTrend = isChannels
+      ? t('当前时间范围内暂无视频播放趋势', 'No video play trend in this range')
+      : (isNote
+          ? t('当前时间范围内暂无贴图阅读趋势', 'No image note trend in this range')
+          : t('当前时间范围内暂无可读文章趋势', 'No article trend data in this range'))
+    box.innerHTML = `<div class="empty-state" style="padding:28px 12px">${emptyTrend}</div>`
     return
   }
 
@@ -501,7 +537,7 @@ function renderWechatTrendChart(scoped) {
 
   const pts = series.map((d, i) => `${cxOf(i)},${yI(d.interactions)}`).join(' ')
   const dots = series.map((d, i) => `<circle class="wx-trend-col" data-idx="${i}" cx="${cxOf(i)}" cy="${yI(d.interactions)}" r="3.5" fill="var(--amber)" stroke="var(--surface)" stroke-width="1.5" />`).join('')
-  const step = series.length > 8 ? 2 : 1
+  const step = Math.max(1, Math.ceil(series.length / 7))
   const xLabels = series.map((d, i) => {
     const isLast = i === series.length - 1
     if (!isLast && (i % step !== 0 || (series.length - 1 - i) < step)) return ''
@@ -727,7 +763,10 @@ function renderBarChart(articles) {
     .slice(0, 7)
 
   if (top.length === 0) {
-    box.innerHTML = `<div class="empty-state">${t('当前时间范围内暂无阅读排行数据', 'No ranking data in this range')}</div>`
+    const emptyRank = state.platform === 'wechat_channels'
+      ? t('当前时间范围内暂无播放排行数据', 'No play ranking data in this range')
+      : t('当前时间范围内暂无阅读排行数据', 'No ranking data in this range')
+    box.innerHTML = `<div class="empty-state">${emptyRank}</div>`
     return
   }
 
@@ -1142,9 +1181,24 @@ function renderTable(articles) {
   }
 
   if (pageRows.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="9" class="empty-state">${isEn()
-      ? (isX ? 'No matching posts (sync 𝕏 data via the browser extension first)' : 'No matching articles (switch range or uncheck "Hide 0 views")')
-      : `没有匹配的${isX ? '帖子（请先通过浏览器扩展同步 X 数据）' : '文章（可切换时间范围或取消勾选「隐藏 0 阅读」）'}`}</td></tr>`
+    const isChannels = state.platform === 'wechat_channels'
+    const isNote = state.platform === 'wechat_note'
+    const emptyMsg = isEn()
+      ? (isX
+          ? 'No matching posts (sync 𝕏 data via the browser extension first)'
+          : (isChannels
+              ? 'No matching videos (switch range or uncheck "Hide 0 plays")'
+              : (isNote
+                  ? 'No matching image notes (switch range or uncheck "Hide 0 views")'
+                  : 'No matching articles (switch range or uncheck "Hide 0 views")')))
+      : (isX
+          ? '没有匹配的帖子（请先通过浏览器扩展同步 X 数据）'
+          : (isChannels
+              ? '没有匹配的视频（可切换时间范围或取消勾选「隐藏 0 播放」）'
+              : (isNote
+                  ? '没有匹配的贴图（可切换时间范围或取消勾选「隐藏 0 阅读」）'
+                  : '没有匹配的文章（可切换时间范围或取消勾选「隐藏 0 阅读」）')))
+    tbody.innerHTML = `<tr><td colspan="9" class="empty-state">${emptyMsg}</td></tr>`
     return
   }
 
@@ -1402,44 +1456,80 @@ function renderXFormatDistribution(scoped) {
 function applyPlatformChrome() {
   const p = state.platform
   const isOverview = p === 'overview'
+  const isNote = p === 'wechat_note'
+  const isChannels = p === 'wechat_channels'
+  const isWechatFamily = p === 'wechat' || isNote || isChannels
   $('#syncScope').classList.toggle('hidden', !isOverview || !state.hasXAccess)
   if (!isOverview) $('#includeX').checked = false
   const isX = p === 'x'
 
-  $('#platformTabs')?.querySelectorAll('.tab').forEach(el => el.classList.toggle('active', el.dataset.platform === p))
+  $('#platformTabs')?.querySelectorAll('.tab').forEach(el => {
+    const target = el.dataset.platform
+    el.classList.toggle('active', target === 'wechat' ? isWechatFamily : target === p)
+  })
+  $('#wechatSubTabs')?.classList.toggle('hidden', !isWechatFamily)
+  $('#wechatSubTabs')?.querySelectorAll('.sub-tab[data-subplatform]').forEach(el => {
+    el.classList.toggle('active', el.dataset.subplatform === p)
+  })
   $('#overviewSection')?.classList.toggle('hidden', !isOverview)
   $('#mainDashboard')?.classList.toggle('hidden', isOverview)
   $('#rangeTabs')?.classList.toggle('hidden', isOverview)
   $('#postTypeFilter')?.classList.toggle('hidden', !isX)
-  $('#trendTabs')?.classList.toggle('hidden', isX)
+  $('#trendTabs')?.classList.toggle('hidden', isX || isNote || isChannels)
 
   const linkEl = $('#btnPlatformLink')
   if (linkEl) {
-    linkEl.href = isX ? 'https://x.com/i/account_analytics/content' : 'https://mp.weixin.qq.com/'
-    linkEl.textContent = isX ? t('𝕏 后台', '𝕏 Studio') : t('公众号后台', 'WeChat MP')
+    linkEl.href = isX
+      ? 'https://x.com/i/account_analytics/content'
+      : (isChannels ? 'https://channels.weixin.qq.com/platform' : 'https://mp.weixin.qq.com/')
+    linkEl.textContent = isX
+      ? t('𝕏 后台', '𝕏 Studio')
+      : (isChannels ? t('视频号后台', 'Channels') : t('公众号后台', 'WeChat MP'))
   }
 
   if (isOverview) return
 
-  $('#kpiRevenueValue')?.classList.toggle('sensitive', !isX)
-  $('#kpiRevenueSub')?.classList.toggle('sensitive', !isX)
-  $('#kpiRevDelta')?.classList.toggle('sensitive', !isX)
-  if (isX) {
+  $('#kpiRevenueValue')?.classList.toggle('sensitive', !isX && !isNote && !isChannels)
+  $('#kpiRevenueSub')?.classList.toggle('sensitive', !isX && !isNote && !isChannels)
+  $('#kpiRevDelta')?.classList.toggle('sensitive', !isX && !isNote && !isChannels)
+  if (isX || isNote || isChannels) {
     $('#revenueBadge')?.classList.remove('sensitive')
     $('#revenueChart')?.classList.remove('sensitive')
   }
 
-  $('#kpiLabelViews').textContent = isX ? t('总曝光量', 'Impressions') : t('总阅读量', 'Total Views')
-  $('#kpiLabelInter').textContent = isX ? t('书签收藏', 'Bookmarks') : t('总互动量', 'Interactions')
-  $('#kpiLabelComp').textContent = isX ? t('平均互动率', 'Avg Eng. Rate') : t('平均完读率', 'Avg Completion')
-  $('#kpiLabelFollowers').textContent = t('粉丝总数', 'Followers')
+  $('#kpiLabelViews').textContent = isX
+    ? t('总曝光量', 'Impressions')
+    : (isChannels ? t('总播放量', 'Total Plays') : t('总阅读量', 'Total Views'))
+  $('#kpiLabelInter').textContent = isX
+    ? t('书签收藏', 'Bookmarks')
+    : (isNote ? t('贴图互动', 'Note Interactions') : (isChannels ? t('视频互动', 'Interactions') : t('总互动量', 'Interactions')))
+  $('#kpiLabelComp').textContent = isX || isNote
+    ? t('平均互动率', 'Avg Eng. Rate')
+    : (isChannels ? t('平均完播率', 'Avg Finish Rate') : t('平均完读率', 'Avg Completion'))
+  $('#kpiLabelFollowers').textContent = isNote ? t('带来涨粉', 'New Followers') : t('粉丝总数', 'Followers')
   const fixedScope = document.querySelector('#kpiLabelFollowers')?.closest('.kpi-head')?.querySelector('.kpi-scope-fixed')
-  if (fixedScope) fixedScope.textContent = t('账号大盘', 'Account')
-  $('#quadrantTitle').textContent = isX ? t('曝光 × 书签/互动分布', 'Impressions × Engagement Matrix') : t('阅读 × 完读率分布', 'Views × Completion Matrix')
-  $('#quadrantLegendPrimary').innerHTML = `<i class="dot dot-primary"></i>${isX ? t('高曝光 · 高书签', 'High Impr. · High Bookmark') : t('高阅读 · 高完读', 'High Views · High Completion')}`
-  $('#quadrantLegendOther').innerHTML = `<i class="dot dot-accent"></i>${isX ? t('其他帖子', 'Other Posts') : t('其他文章', 'Other Articles')}`
-  $('#revenueCardTitle').textContent = isX ? t('互动与转化漏斗', 'Engagement & Conversion Funnel') : t('流量主收益与曝光（近 30 日）', 'Ad Revenue & Exposure (30D)')
-  $('#insightCardTitle').textContent = isX ? t('发帖形态 & 维度雷达', 'Post Format & Dimension Radar') : t('读者画像 & 维度概览', 'Audience & Dimension Radar')
+  if (fixedScope) fixedScope.textContent = isNote ? t('贴图汇总', 'Notes') : (isChannels ? t('视频号大盘', 'Channels') : t('账号大盘', 'Account'))
+  $('#quadrantTitle').textContent = isX
+    ? t('曝光 × 书签/互动分布', 'Impressions × Engagement Matrix')
+    : (isChannels
+        ? t('播放 × 完播/互动分布', 'Plays × Retention / Eng. Matrix')
+        : (isNote ? t('阅读 × 互动率分布', 'Views × Engagement Matrix') : t('阅读 × 完读率分布', 'Views × Completion Matrix')))
+  $('#quadrantLegendPrimary').innerHTML = `<i class="dot dot-primary"></i>${isX
+    ? t('高曝光 · 高书签', 'High Impr. · High Bookmark')
+    : (isChannels
+        ? t('高播放 · 高互动', 'High Plays · High Eng.')
+        : (isNote ? t('高阅读 · 高互动', 'High Views · High Eng.') : t('高阅读 · 高完读', 'High Views · High Completion')))}`
+  $('#quadrantLegendOther').innerHTML = `<i class="dot dot-accent"></i>${isX
+    ? t('其他帖子', 'Other Posts')
+    : (isChannels ? t('其他视频', 'Other Videos') : (isNote ? t('其他贴图', 'Other Notes') : t('其他文章', 'Other Articles')))}`
+  $('#revenueCardTitle').textContent = isX
+    ? t('互动与转化漏斗', 'Engagement & Conversion Funnel')
+    : (isChannels
+        ? t('视频播放与互动趋势', 'Video Plays & Engagement Trend')
+        : (isNote ? t('贴图阅读与互动趋势', 'Note Views & Engagement Trend') : t('流量主收益与曝光（近 30 日）', 'Ad Revenue & Exposure (30D)')))
+  $('#insightCardTitle').textContent = isX
+    ? t('发帖形态 & 维度雷达', 'Post Format & Dimension Radar')
+    : (isChannels ? t('观众画像 & 视频雷达', 'Audience & Video Radar') : t('读者画像 & 维度概览', 'Audience & Dimension Radar'))
   $('#personaSub1') && ($('#personaSub1').textContent = t('性别分布', 'Gender'))
   $('#personaSub2') && ($('#personaSub2').textContent = t('年龄分布', 'Age Distribution'))
 
@@ -1454,24 +1544,38 @@ function applyPlatformChrome() {
   $('#personaBody')?.classList.toggle('hidden', isX)
   $('#xFormatChart')?.classList.toggle('hidden', !isX)
 
-  $('#tableTitle').textContent = isX ? t('推文数据明细', 'Post Metrics') : t('文章数据明细', 'Article Metrics')
-  $('#hideZeroLabel').textContent = isX ? t('隐藏 0 曝光', 'Hide 0 impr.') : t('隐藏 0 阅读', 'Hide 0 views')
-  $('#searchInput').placeholder = isX ? t('搜索推文 Hook 或正文...', 'Search hooks or post text...') : t('搜索文章标题...', 'Search article titles...')
-  $('#thTitle').textContent = isX ? t('推文 Hook', 'Post Hook') : t('文章标题', 'Article Title')
+  $('#tableTitle').textContent = isX
+    ? t('推文数据明细', 'Post Metrics')
+    : (isChannels ? t('视频数据明细', 'Video Metrics') : (isNote ? t('贴图数据明细', 'Note Metrics') : t('文章数据明细', 'Article Metrics')))
+  $('#hideZeroLabel').textContent = isX
+    ? t('隐藏 0 曝光', 'Hide 0 impr.')
+    : (isChannels ? t('隐藏 0 播放', 'Hide 0 plays') : t('隐藏 0 阅读', 'Hide 0 views'))
+  $('#searchInput').placeholder = isX
+    ? t('搜索推文 Hook 或正文...', 'Search hooks or post text...')
+    : (isChannels
+        ? t('搜索视频标题或描述...', 'Search video titles or captions...')
+        : (isNote ? t('搜索贴图标题或文案...', 'Search note titles or captions...') : t('搜索文章标题...', 'Search article titles...')))
+  $('#thTitle').textContent = isX
+    ? t('推文 Hook', 'Post Hook')
+    : (isChannels ? t('视频标题', 'Video Title') : (isNote ? t('贴图标题', 'Note Title') : t('文章标题', 'Article Title')))
   $('#thPlatform').textContent = isX ? t('形态', 'Type') : t('平台', 'Platform')
-  $('#thViews').textContent = isX ? t('曝光', 'Impressions') : t('阅读量', 'Views')
+  $('#thViews').textContent = isX ? t('曝光', 'Impressions') : (isChannels ? t('播放量', 'Plays') : t('阅读量', 'Views'))
   $('#thLikes').textContent = t('点赞', 'Likes')
   $('#thShares').textContent = isX ? t('书签', 'Bookmarks') : t('转发', 'Shares')
-  $('#thComp').textContent = isX ? t('回复 / 转', 'Replies / Shares') : t('完读率', 'Completion')
+  $('#thComp').textContent = isX
+    ? t('回复 / 转', 'Replies / Shares')
+    : (isChannels ? t('推荐', 'Recommend') : (isNote ? t('评论', 'Comments') : t('完读率', 'Completion')))
   $('#thInter').textContent = t('互动率', 'Eng. Rate')
   $('#thShares')?.closest('th')?.setAttribute('data-sort', isX ? 'bookmarks' : 'shares')
-  $('#thComp')?.closest('th')?.setAttribute('data-sort', isX ? 'comments' : 'completionRate')
+  $('#thComp')?.closest('th')?.setAttribute('data-sort', isX || isChannels ? 'bookmarks' : (isNote ? 'comments' : 'completionRate'))
 }
 
 function renderOverview() {
   const sec = $('#overviewSection')
   if (!sec) return
   const wx = state.overviewData.wechat
+  const wxNote = state.overviewData.wechat_note
+  const wxChannels = state.overviewData.wechat_channels
   const x = state.overviewData.x
 
   const wxArticles = (wx?.articles || []).filter(a => a.totals.views > 0)
@@ -1481,6 +1585,20 @@ function renderOverview() {
   const wxRev = Number(wx?.revenue?.total30d || 0)
   const wxFans = Number(wx?.audience?.totalFollowers || 0)
   const wxMovers = Array.isArray(wx?.deltas?.movers) ? wx.deltas.movers.slice(0, 4) : []
+
+  const wxNotePosts = (wxNote?.articles || []).filter(a => a.totals.views > 0)
+  const wxNoteViews = wxNotePosts.reduce((s, a) => s + a.totals.views, 0)
+  const wxNoteInter = wxNotePosts.reduce((s, a) => s + Number(a.interactions || 0), 0)
+  const wxNoteFollowers = wxNotePosts.reduce((s, a) => s + Number(a.totals.followers || 0), 0)
+  const wxNoteAvgInter = wxNotePosts.length ? wxNotePosts.reduce((s, a) => s + a.interactionRate, 0) / wxNotePosts.length : 0
+  const wxNoteMovers = Array.isArray(wxNote?.deltas?.movers) ? wxNote.deltas.movers.slice(0, 4) : []
+
+  const chVideos = (wxChannels?.articles || []).filter(a => a.totals.views > 0)
+  const chViews = chVideos.reduce((s, a) => s + a.totals.views, 0)
+  const chInter = chVideos.reduce((s, a) => s + Number(a.interactions || 0), 0)
+  const chFans = Number(wxChannels?.audience?.totalFollowers || 0)
+  const chAvgInter = chVideos.length ? chVideos.reduce((s, a) => s + a.interactionRate, 0) / chVideos.length : 0
+  const chMovers = Array.isArray(wxChannels?.deltas?.movers) ? wxChannels.deltas.movers.slice(0, 4) : []
 
   const xPosts = (x?.articles || []).filter(a => a.totals.views > 0)
   const xViews = xPosts.reduce((s, a) => s + a.totals.views, 0)
@@ -1517,6 +1635,50 @@ function renderOverview() {
         <div>
           <div class="sub-label" style="margin-bottom:6px">${t('近期起量文章', 'Recent Article Movers')}</div>
           <div class="overview-mover-list">${moverListHtml(wxMovers, t('读', 'views'))}</div>
+        </div>
+      </article>
+
+      <article class="card overview-card">
+        <div class="overview-card-head">
+          <div>
+            <h2 class="card-title">${t('微信贴图号', 'WeChat Image Notes')}</h2>
+            <p class="card-desc">${isEn() ? `Image posts · ${wxNotePosts.length} tracked` : `图片消息独立统计 · 共 ${wxNotePosts.length} 条贴图`}</p>
+          </div>
+          <button class="btn btn-xs btn-ghost" data-go-platform="wechat_note">${t('进入看板 →', 'Open →')}</button>
+        </div>
+        <div class="overview-kpi-row">
+          <div class="overview-mini-stat"><div class="overview-mini-label">${t('累计阅读', 'Total Views')}</div><div class="overview-mini-val">${fmtNum(wxNoteViews)}</div></div>
+          <div class="overview-mini-stat"><div class="overview-mini-label">${t('贴图互动', 'Interactions')}</div><div class="overview-mini-val">${fmtNum(wxNoteInter)}</div></div>
+          <div class="overview-mini-stat"><div class="overview-mini-label">${t('平均互动率', 'Avg Eng. Rate')}</div><div class="overview-mini-val">${fmtPct(wxNoteAvgInter)}</div></div>
+          <div class="overview-mini-stat sensitive"><div class="overview-mini-label">${t('带来涨粉', 'New Followers')}</div><div class="overview-mini-val">${fmtNum(wxNoteFollowers)}</div></div>
+        </div>
+        <div>
+          <div class="sub-label" style="margin-bottom:6px">${wxNotePosts.length ? t('近期起量贴图', 'Recent Note Movers') : t('暂无数据', 'No Data Yet')}</div>
+          ${wxNotePosts.length
+            ? `<div class="overview-mover-list">${moverListHtml(wxNoteMovers, t('读', 'views'))}</div>`
+            : `<div class="empty-state" style="padding:14px 8px">${t('暂无贴图内容，同步微信后台后自动归入此处', 'Image posts will appear here automatically after syncing WeChat MP')}</div>`}
+        </div>
+      </article>
+
+      <article class="card overview-card">
+        <div class="overview-card-head">
+          <div>
+            <h2 class="card-title">${t('微信视频号', 'WeChat Channels')}</h2>
+            <p class="card-desc">${isEn() ? `Video plays & engagement · ${chVideos.length} tracked videos` : `短视频独立统计 · 共 ${chVideos.length} 条有效视频`}</p>
+          </div>
+          <button class="btn btn-xs btn-ghost" data-go-platform="wechat_channels">${t('进入看板 →', 'Open →')}</button>
+        </div>
+        <div class="overview-kpi-row">
+          <div class="overview-mini-stat"><div class="overview-mini-label">${t('累计播放', 'Total Plays')}</div><div class="overview-mini-val">${fmtNum(chViews)}</div></div>
+          <div class="overview-mini-stat"><div class="overview-mini-label">${t('视频互动', 'Interactions')}</div><div class="overview-mini-val">${fmtNum(chInter)}</div></div>
+          <div class="overview-mini-stat"><div class="overview-mini-label">${t('平均互动率', 'Avg Eng. Rate')}</div><div class="overview-mini-val">${fmtPct(chAvgInter)}</div></div>
+          <div class="overview-mini-stat sensitive"><div class="overview-mini-label">${t('粉丝总数', 'Followers')}</div><div class="overview-mini-val">${fmtNum(chFans)}</div></div>
+        </div>
+        <div>
+          <div class="sub-label" style="margin-bottom:6px">${chVideos.length ? t('近期起量视频', 'Recent Video Movers') : t('暂无数据', 'No Data Yet')}</div>
+          ${chVideos.length
+            ? `<div class="overview-mover-list">${moverListHtml(chMovers, t('播', 'plays'))}</div>`
+            : `<div class="empty-state" style="padding:14px 8px">${t('登录视频号助手后，切换到「视频号」点击立即同步即可接入', 'Sign in to WeChat Channels and click Sync Now in the Channels tab')}</div>`}
         </div>
       </article>
 
@@ -1666,10 +1828,104 @@ function renderScopedView() {
     ? withComp.reduce((s, a) => s + a.totals.completionRate, 0) / withComp.length
     : 0
 
-  const rangeLabel = getRangeLabel('wechat', state.range)
+  const rangeLabel = getRangeLabel(state.platform, state.range)
   $('#kpiScopeViews').textContent = rangeLabel
   $('#kpiScopeInter').textContent = rangeLabel
   $('#kpiScopeComp').textContent = rangeLabel
+
+  if (state.platform === 'wechat_note') {
+    const totalLikes = scoped.reduce((s, a) => s + Number(a.totals.likes || 0), 0)
+    const totalComments = scoped.reduce((s, a) => s + Number(a.totals.comments || 0), 0)
+    const avgInter = withViews.length
+      ? withViews.reduce((s, a) => s + Number(a.interactionRate || 0), 0) / withViews.length
+      : 0
+    $('#kpiViews').textContent = fmtNum(totalViews)
+    $('#kpiTracked').textContent = isEn()
+      ? `${withViews.length} active · ${scoped.length} total notes`
+      : `有效贴图 ${withViews.length} 条 · 共 ${scoped.length} 条`
+    $('#kpiInteractions').textContent = fmtNum(totalInteractions)
+    $('#kpiShares').textContent = isEn()
+      ? `${fmtNum(totalShares)} shares included`
+      : `其中转发 ${fmtNum(totalShares)} 次`
+    $('#kpiCompletion').textContent = fmtPct(avgInter)
+    $('#kpiCompletionSub').textContent = withViews.length > 0
+      ? (isEn() ? `Across ${withViews.length} notes with views` : `基于 ${withViews.length} 条有阅读贴图`)
+      : t('当前范围暂无互动数据', 'No engagement data in range')
+    $('#kpiFollowers').textContent = fmtNum(scopedFollowers)
+    $('#kpiFollowersSub').textContent = isEn()
+      ? `Total follows from notes: ${scopedFollowers}`
+      : `贴图累计带来关注 ${scopedFollowers}`
+    $('#kpiLabelFifth').textContent = t('点赞与评论', 'Likes & Comments')
+    $('#kpiScopeFifth').textContent = rangeLabel
+    $('#kpiRevenueValue').textContent = fmtNum(totalLikes)
+    $('#kpiRevenueSub').textContent = isEn()
+      ? `Comments ${fmtNum(totalComments)} · Shares ${fmtNum(totalShares)}`
+      : `评论 ${fmtNum(totalComments)} · 转发 ${fmtNum(totalShares)}`
+    $('#kpiRevDelta')?.classList.add('hidden')
+    $('#kpiViewsDelta')?.classList.add('hidden')
+    $('#kpiInterDelta')?.classList.add('hidden')
+    renderQuadrantChart(scoped)
+    renderWechatTrendChart(scoped)
+    renderBarChart(scoped)
+    renderMoversList(data.deltas || {}, data.articles)
+    renderTable(scoped)
+    return
+  }
+
+  if (state.platform === 'wechat_channels') {
+    const totalLikes = scoped.reduce((s, a) => s + Number(a.totals.likes || 0), 0)
+    const totalComments = scoped.reduce((s, a) => s + Number(a.totals.comments || 0), 0)
+    const totalFavs = scoped.reduce((s, a) => s + Number(a.totals.bookmarks || 0), 0)
+    const avgInter = withViews.length
+      ? withViews.reduce((s, a) => s + Number(a.interactionRate || 0), 0) / withViews.length
+      : 0
+    $('#kpiViews').textContent = fmtNum(totalViews)
+    $('#kpiTracked').textContent = isEn()
+      ? `${withViews.length} active · ${scoped.length} total videos`
+      : `有效视频 ${withViews.length} 条 · 共 ${scoped.length} 条`
+    $('#kpiInteractions').textContent = fmtNum(totalInteractions)
+    $('#kpiShares').textContent = isEn()
+      ? `${fmtNum(totalShares)} forwards included`
+      : `其中转发 ${fmtNum(totalShares)} 次`
+    if (withComp.length > 0) {
+      $('#kpiLabelComp').textContent = t('平均完播率', 'Avg Finish Rate')
+      $('#kpiCompletion').textContent = fmtPct(avgComp)
+      $('#kpiCompletionSub').textContent = isEn()
+        ? `Across ${withComp.length} videos with finish rate`
+        : `基于 ${withComp.length} 条有完播率视频`
+    }
+    else {
+      $('#kpiLabelComp').textContent = t('平均互动率', 'Avg Eng. Rate')
+      $('#kpiCompletion').textContent = fmtPct(avgInter)
+      $('#kpiCompletionSub').textContent = withViews.length > 0
+        ? (isEn() ? `Across ${withViews.length} videos with plays` : `基于 ${withViews.length} 条有播放视频`)
+        : t('当前范围暂无视频播放数据', 'No video play data in range')
+    }
+    const chFans = Number(data.audience?.totalFollowers || 0)
+    const chNet = Number(data.audience?.netGain30d || 0)
+    $('#kpiFollowers').textContent = fmtNum(chFans)
+    $('#kpiFollowersSub').textContent = chFans > 0
+      ? (isEn()
+          ? `30D net ${chNet >= 0 ? '+' : ''}${chNet}`
+          : `近 30 日净增 ${chNet >= 0 ? '+' : ''}${chNet}`)
+      : t('同步视频号后自动展示', 'Shown automatically after syncing Channels')
+    $('#kpiLabelFifth').textContent = t('推荐（♡）', 'Recommends (♡)')
+    $('#kpiScopeFifth').textContent = rangeLabel
+    $('#kpiRevenueValue').textContent = fmtNum(totalFavs)
+    $('#kpiRevenueSub').textContent = isEn()
+      ? `Likes ${fmtNum(totalLikes)} · Comments ${fmtNum(totalComments)} · Forwards ${fmtNum(totalShares)}`
+      : `点赞 ${fmtNum(totalLikes)} · 评论 ${fmtNum(totalComments)} · 转发 ${fmtNum(totalShares)}`
+    $('#kpiRevDelta')?.classList.add('hidden')
+    $('#kpiViewsDelta')?.classList.add('hidden')
+    $('#kpiInterDelta')?.classList.add('hidden')
+    renderQuadrantChart(scoped)
+    renderWechatTrendChart(scoped)
+    renderBarChart(scoped)
+    renderMoversList(data.deltas || {}, data.articles)
+    renderTable(scoped)
+    return
+  }
+
   $('#kpiLabelFifth').textContent = t('流量主收入', 'Ad Revenue')
   $('#kpiScopeFifth').textContent = t('近 30 日', 'Last 30D')
 
@@ -1760,7 +2016,7 @@ function renderAll(data) {
     return
   }
   renderRadarChart(data.radar)
-  if (state.platform === 'wechat') {
+  if (state.platform === 'wechat' || state.platform === 'wechat_note' || state.platform === 'wechat_channels') {
     renderPersonaAndRevenue(data.audience, data.revenue)
   }
   else {
@@ -1774,12 +2030,14 @@ function renderAll(data) {
 
 async function fetchDashboard({ force = false } = {}) {
   if (state.platform === 'overview') {
-    const [wx, x] = await Promise.all([
+    const [wx, wxNote, wxChannels, x] = await Promise.all([
       source.getDashboard({ platform: 'wechat' }),
+      source.getDashboard({ platform: 'wechat_note' }),
+      source.getDashboard({ platform: 'wechat_channels' }),
       source.getDashboard({ platform: 'x' }),
     ])
-    state.overviewData = { wechat: wx, x }
-    const sig = `ov|${wx.updatedAt || ''}|${x.updatedAt || ''}|${wx.kpi?.articleCount || 0}|${x.kpi?.articleCount || 0}`
+    state.overviewData = { wechat: wx, wechat_note: wxNote, wechat_channels: wxChannels, x }
+    const sig = `ov|${wx.updatedAt || ''}|${wxNote.updatedAt || ''}|${wxChannels.updatedAt || ''}|${x.updatedAt || ''}|${wx.kpi?.articleCount || 0}|${wxNote.kpi?.articleCount || 0}|${wxChannels.kpi?.articleCount || 0}|${x.kpi?.articleCount || 0}`
     if (!force && sig === state.lastSignature) return
     state.lastSignature = sig
     renderAll(wx)
@@ -1794,7 +2052,10 @@ async function fetchDashboard({ force = false } = {}) {
 }
 
 function switchPlatform(next) {
-  state.platform = ['wechat', 'x', 'overview'].includes(next) ? next : 'wechat'
+  state.platform = ['wechat', 'wechat_note', 'wechat_channels', 'x', 'overview'].includes(next) ? next : 'wechat'
+  if (state.platform === 'wechat' || state.platform === 'wechat_note' || state.platform === 'wechat_channels') {
+    state.lastWechatTab = state.platform
+  }
   state.expandedSlug = null
   state.page = 1
   state.postType = 'non_reply'
@@ -1808,7 +2069,14 @@ function switchPlatform(next) {
 $('#platformTabs')?.addEventListener('click', (e) => {
   const btn = e.target.closest('.tab')
   if (!btn) return
-  switchPlatform(btn.dataset.platform)
+  const target = btn.dataset.platform
+  switchPlatform(target === 'wechat' ? state.lastWechatTab : target)
+})
+
+$('#wechatSubTabs')?.addEventListener('click', (e) => {
+  const btn = e.target.closest('.sub-tab[data-subplatform]')
+  if (!btn) return
+  switchPlatform(btn.dataset.subplatform)
 })
 
 $('#postTypeFilter')?.addEventListener('change', (e) => {
@@ -1858,7 +2126,7 @@ function applyPrivacy(enabled) {
 }
 
 const STATIC_I18N = [
-  ['#platformTabs [data-platform="wechat"]', '公众号', 'WeChat'],
+  ['#platformTabs [data-platform="wechat"]', '微信', 'WeChat'],
   ['#platformTabs [data-platform="overview"]', '总览', 'Overview'],
   ['#rangeTabs [data-range="all"]', '全部', 'All'],
   ['#rangeTabs [data-range="30d"]', '近 30 天', '30D'],
@@ -2481,7 +2749,7 @@ btnSyncNow?.addEventListener('click', async () => {
     }
     if (result.refresh) await fetchDashboard({ force: true })
     if (result.denied) {
-      alert(t('未授予 x.com 访问权限，无法读取当前浏览器的 X 登录态。', 'Permission to access x.com was denied. Cannot read your local X session.'))
+      alert(result.message || t('未授予 x.com 访问权限，无法读取当前浏览器的 X 登录态。', 'Permission to access x.com was denied. Cannot read your local X session.'))
     }
     else if (result.message) alert(result.message)
   }
@@ -2525,21 +2793,32 @@ source.onUpdate?.(() => fetchDashboard({ force: true }))
 // Pages only. Consent and sync run in the extension.
 const demoLogin = document.getElementById('demoLogin')
 const syncGuide = document.getElementById('syncGuide')
+function activeDemoPlatform() {
+  const top = document.querySelector('#platformTabs .active')?.dataset.platform || 'wechat'
+  if (top === 'wechat') {
+    return document.querySelector('#wechatSubTabs .sub-tab.active')?.dataset.subplatform || 'wechat'
+  }
+  return top
+}
 function updateGuide() {
-  const x = document.querySelector('#platformTabs .active')?.dataset.platform === 'x'
+  const active = activeDemoPlatform()
+  const x = active === 'x'
+  const ch = active === 'wechat_channels'
+  const note = active === 'wechat_note'
   const en = document.documentElement.lang === 'en'
-  demoLogin.href = x ? 'https://x.com/' : 'https://mp.weixin.qq.com/'
+  demoLogin.href = x ? 'https://x.com/' : (ch ? 'https://channels.weixin.qq.com/platform' : 'https://mp.weixin.qq.com/')
   demoLogin.textContent = x ? (en ? '② Sign in to X ↗' : '② 登录 X ↗')
-    : (en ? '② Sign in to WeChat MP ↗' : '② 登录公众号 ↗')
-  const platform = x ? 'X' : (en ? 'WeChat' : '公众号')
+    : (ch ? (en ? '② Sign in to Channels ↗' : '② 登录视频号助手 ↗') : (en ? '② Sign in to WeChat MP ↗' : '② 登录公众号 ↗'))
+  const platform = x ? 'X' : (ch ? (en ? 'Channels' : '视频号') : (note ? (en ? 'Notes' : '贴图号') : (en ? 'WeChat' : '公众号')))
   document.getElementById('guidePlatform').textContent = en
     ? 'Select ' + platform + ' → Sync Now' : '选「' + platform + '」→「立即同步」'
 }
 updateGuide()
 document.getElementById('platformTabs').addEventListener('click', () => queueMicrotask(updateGuide))
+document.getElementById('wechatSubTabs')?.addEventListener('click', () => queueMicrotask(updateGuide))
 document.getElementById('btnLang').addEventListener('click', updateGuide)
 const demoTrigger = document.getElementById('demoSync')
-demoTrigger.addEventListener('click', () => requestConnection(document.querySelector('#platformTabs .active')?.dataset.platform || 'wechat'))
+demoTrigger.addEventListener('click', () => requestConnection(activeDemoPlatform()))
 function requestConnection(platform) {
   demoTrigger.disabled = connectOnly.disabled = true
   const original = location.pathname + location.search
