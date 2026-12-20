@@ -823,6 +823,7 @@ export async function syncX(
     capturedAt: new Date().toISOString(),
     items,
     audience,
+    ...(analyticsFailed ? { preserveDeepMetrics: true } : {}),
   }
 
   const localResult = await ingestLocalPayload(payload)

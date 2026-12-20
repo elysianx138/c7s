@@ -2032,13 +2032,102 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.equal(formatEn(sample), 'Synced: 44 articles (44 with views) + 3 notes + audience · rev ¥10.87')
   })
 
-  it('#30-#32 filters expired X posts, flags pagination failure, and omits failed follower quality fields', () => {
+  it('#30-#32 filters expired X posts, flags pagination failure, and omits failed follower quality fields', async t => {
     const xSrc = readFileSync(join(extensionDir, 'x-adapter.js'), 'utf8')
     assert.match(xSrc, /if \(cutoffYmd && item\.publishedAt && item\.publishedAt < cutoffYmd\) continue/)
     assert.match(xSrc, /if \(!res\.ok\) \{\s*paginationFailed = true\s*break/)
     assert.match(xSrc, /\.\.\.\(overviewFollowerQuality \? \{/)
+    assert.match(xSrc, /\.\.\.\(analyticsFailed \? \{ preserveDeepMetrics: true \} : \{\}\)/)
     assert.match(xSrc, /partialWarnings\.push\('时间线分页中断'\)/)
     assert.match(xSrc, /partialWarnings\.push\('深度分析接口失败'\)/)
     assert.match(xSrc, /partialWarnings\.push\('粉丝质量接口失败'\)/)
+
+    // #53: extension local-store preserves historical deep metrics & follower quality when analytics/overview fail,
+    // while explicit 0 still updates when analytics succeed
+    const { ingestLocalPayload, readLocalDb } = await import('../extension/local-store.js')
+    const prevChrome = globalThis.chrome
+    const mem = {}
+    try {
+      globalThis.chrome = {
+        permissions: { async contains() { return true }, async request() { return true } },
+        storage: {
+          local: {
+            async get(keys) {
+              if (typeof keys === 'string') return { [keys]: mem[keys] }
+              return { ...mem }
+            },
+            async set(obj) { Object.assign(mem, obj) },
+          },
+        },
+        runtime: {
+          async sendMessage(msg) {
+            if (msg.type === 'SYNC_X') return { ok: true, partial: true, message: '𝕏 部分同步（部分失败：时间线分页中断）' }
+            return { ok: true, message: '同步成功' }
+          },
+        },
+      }
+      await ingestLocalPayload({
+        platform: 'x',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        audience: { totalFollowers: 1000, verifiedFollowers: 120, activeFollowers24h: 85 },
+        items: [{ platformArticleId: 't1', title: 'Deep Post', views: 500, detailExpands: 40, profileVisits: 12, bookmarks: 9 }],
+      })
+      await ingestLocalPayload({
+        platform: 'x',
+        capturedAt: '2026-12-20T00:00:00.000Z',
+        preserveDeepMetrics: true,
+        audience: { totalFollowers: 1005 },
+        items: [{ platformArticleId: 't1', title: 'Deep Post', views: 520 }],
+      })
+      let db = await readLocalDb()
+      assert.equal(db.audienceByPlatform.x.verifiedFollowers, 120)
+      assert.equal(db.audienceByPlatform.x.activeFollowers24h, 85)
+      const latest = db.snapshots.at(-1)
+      assert.equal(latest.metrics.detailExpands, 40)
+      assert.equal(latest.metrics.profileVisits, 12)
+      assert.equal(latest.metrics.bookmarks, 9)
+
+      // Explicit zero updates when analytics succeed
+      await ingestLocalPayload({
+        platform: 'x',
+        capturedAt: '2026-12-21T00:00:00.000Z',
+        audience: { totalFollowers: 1005, verifiedFollowers: 0, activeFollowers24h: 0 },
+        items: [{ platformArticleId: 't1', title: 'Deep Post', views: 525, detailExpands: 0, profileVisits: 0, bookmarks: 0 }],
+      })
+      db = await readLocalDb()
+      assert.equal(db.audienceByPlatform.x.verifiedFollowers, 0)
+      assert.equal(db.snapshots.at(-1).metrics.detailExpands, 0)
+
+      // #53 mirror parity in server/store.mjs
+      const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-x-preserve-'))
+      t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+      const store = new AnalyticsStore({ articlesDir: tmpDir, dataFile: join(tmpDir, 'metrics.json') })
+      store.ingest({
+        platform: 'x',
+        capturedAt: '2026-12-19T00:00:00.000Z',
+        audience: { totalFollowers: 1000, verifiedFollowers: 120, activeFollowers24h: 85 },
+        items: [{ platformArticleId: 't1', title: 'Deep Post', views: 500, detailExpands: 40, profileVisits: 12, bookmarks: 9 }],
+      })
+      store.ingest({
+        platform: 'x',
+        capturedAt: '2026-12-20T00:00:00.000Z',
+        preserveDeepMetrics: true,
+        audience: { totalFollowers: 1005 },
+        items: [{ platformArticleId: 't1', title: 'Deep Post', views: 520 }],
+      })
+      const mDb = store.readDb()
+      assert.equal(mDb.audienceByPlatform.x.verifiedFollowers, 120)
+      assert.equal(mDb.snapshots.at(-1).metrics.detailExpands, 40)
+
+      // #54: dashboard-source forwards partial warning on single X and overview sync
+      const { source: extSource } = await import('../extension/dashboard-source.js')
+      const xRes = await extSource.sync('x')
+      assert.match(xRes.message, /时间线分页中断/)
+      const ovRes = await extSource.sync('overview', true)
+      assert.match(ovRes.message, /时间线分页中断/)
+    }
+    finally {
+      globalThis.chrome = prevChrome
+    }
   })
 })
