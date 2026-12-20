@@ -104,6 +104,7 @@ export async function syncChannels(source = 'extension', { hubUrl = '', pageSize
   let totalCount = 0
   let lastPageLen = 0
   let pagesFetched = 0
+  let pageFailed = false
 
   try {
     for (let currentPage = 1; currentPage <= maxPages; currentPage++) {
@@ -124,6 +125,7 @@ export async function syncChannels(source = 'extension', { hubUrl = '', pageSize
             message: postJson?.errMsg || '视频号登录态已失效，请重新登录 channels.weixin.qq.com',
           }
         }
+        pageFailed = true
         break
       }
       pagesFetched = currentPage
@@ -153,9 +155,11 @@ export async function syncChannels(source = 'extension', { hubUrl = '', pageSize
         message: `无法连接视频号助手（${err instanceof Error ? err.message : String(err)}），请先登录 channels.weixin.qq.com`,
       }
     }
+    pageFailed = true
   }
 
-  const truncated = (totalCount > 0 && allItems.length < totalCount)
+  const truncated = pageFailed
+    || (totalCount > 0 && allItems.length < totalCount)
     || (pagesFetched === maxPages && lastPageLen === pageSize)
 
   const [totalJson, trendJson] = await Promise.all([

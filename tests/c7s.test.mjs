@@ -1491,6 +1491,86 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.equal(clean.message, '')
   })
 
+  it('#19-#20 MCP supports note/channels platforms and syncChannels flags truncated on page 2 failure', async t => {
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-mcp-platforms-'))
+    t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+    const dataFile = join(tmpDir, 'metrics.json')
+    const store = new AnalyticsStore({ articlesDir: tmpDir, dataFile })
+    store.ingest({
+      platform: 'wechat_channels',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      items: [{ platformArticleId: 'v1', title: 'Channel Video', views: 555 }],
+      audience: { totalFollowers: 21, netGain30d: 3 },
+    })
+    store.ingest({
+      platform: 'wechat_note',
+      capturedAt: '2026-12-20T00:00:00.000Z',
+      items: [{ platformArticleId: 'n1', title: 'Image Note', views: 333 }],
+    })
+
+    // #19: real MCP subprocess returns wechat_channels & wechat_note separately and exposes full platform enum
+    const { code, stdout } = await runMcpRequests(dataFile, tmpDir, [
+      { jsonrpc: '2.0', id: 1, method: 'initialize', params: { protocolVersion: '2024-11-05', capabilities: {}, clientInfo: { name: 'test', version: '1.0' } } },
+      { jsonrpc: '2.0', id: 2, method: 'tools/list', params: {} },
+      { jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'get_account_overview', arguments: { platform: 'wechat_channels' } } },
+      { jsonrpc: '2.0', id: 4, method: 'tools/call', params: { name: 'list_articles', arguments: { platform: 'wechat_note' } } },
+    ])
+    assert.equal(code, 0)
+    const lines = stdout.trim().split('\n').map(l => JSON.parse(l))
+    const listTool = lines.find(l => l.id === 2).result.tools.find(tool => tool.name === 'get_account_overview')
+    assert.deepEqual(listTool.inputSchema.properties.platform.enum, ['wechat', 'wechat_note', 'wechat_channels', 'x'])
+    const chOverview = JSON.parse(lines.find(l => l.id === 3).result.content[0].text)
+    assert.equal(chOverview.platform, 'wechat_channels')
+    assert.equal(chOverview.scopedArticleMetrics.totalViews, 555)
+    const noteList = JSON.parse(lines.find(l => l.id === 4).result.content[0].text)
+    assert.equal(noteList.platform, 'wechat_note')
+    assert.equal(noteList.articles[0].title, 'Image Note')
+
+    // #20: full page 1 with no totalCount and failing page 2 must flag truncated: true
+    const { syncChannels } = await import('../extension/channels-adapter.js')
+    const { emptyDb } = await import('../extension/local-store.js')
+    const prevChrome = Object.getOwnPropertyDescriptor(globalThis, 'chrome')
+    const prevFetch = globalThis.fetch
+    t.after(() => {
+      if (prevChrome) Object.defineProperty(globalThis, 'chrome', prevChrome)
+      else delete globalThis.chrome
+      globalThis.fetch = prevFetch
+    })
+    let backing = emptyDb()
+    globalThis.chrome = {
+      storage: {
+        local: {
+          get: async () => ({ c7sDb: structuredClone(backing) }),
+          set: async obj => { if (obj.c7sDb) backing = structuredClone(obj.c7sDb) },
+        },
+      },
+      runtime: { sendMessage: async () => ({ ok: true }) },
+    }
+    globalThis.fetch = async (reqUrl, opts) => {
+      const body = JSON.parse(opts?.body || '{}')
+      if (reqUrl.includes('/post/post_list')) {
+        if (body.currentPage === 1) {
+          return Response.json({
+            errCode: 0,
+            data: {
+              list: [
+                { objectId: 'p1a', createTime: 1793404800, readCount: 10, desc: { description: 'A' } },
+                { objectId: 'p1b', createTime: 1793404800, readCount: 20, desc: { description: 'B' } },
+              ],
+            },
+          })
+        }
+        return Response.json({ errCode: -1, errMsg: 'page 2 failed' })
+      }
+      return Response.json({ errCode: 0, data: { fansNum: '10' } })
+    }
+    const res = await syncChannels('extension', { pageSize: 2, maxPages: 5 })
+    assert.equal(res.ok, true)
+    assert.equal(res.accepted, 2)
+    assert.equal(res.truncated, true)
+    assert.match(res.message, /仍有更早视频未拉取/)
+  })
+
   it('#15 popup opens web dashboard on fresh install and after revoke while keeping offline backup', async () => {
     const popupHtml = readFileSync(join(extensionDir, 'popup.html'), 'utf8')
     const popupJs = readFileSync(join(extensionDir, 'popup.js'), 'utf8')
