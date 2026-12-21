@@ -1,10 +1,33 @@
 {
   "name": "c7s",
+  "mcpName": "io.github.elysianx138/c7s",
   "version": "1.3.1",
   "private": false,
   "type": "module",
   "license": "MIT",
   "description": "c7s (Creator Analytics) — Local-first browser extension & zero-dependency MCP server for WeChat Official Account and X (Twitter) analytics.",
+  "keywords": [
+    "mcp",
+    "model-context-protocol",
+    "creator-analytics",
+    "wechat",
+    "twitter",
+    "x",
+    "local-first",
+    "browser-extension"
+  ],
+  "bin": {
+    "c7s-mcp": "./server/mcp.mjs"
+  },
+  "files": [
+    "server/",
+    "extension/",
+    "README.md",
+    "README_ZH.md",
+    "LICENSE",
+    "llms.txt",
+    "server.json"
+  ],
   "repository": {
     "type": "git",
     "url": "https://github.com/elysianx138/c7s.git"

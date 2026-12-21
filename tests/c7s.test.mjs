@@ -2728,4 +2728,20 @@ describe('Issue regressions (#5, #6, #7)', () => {
     await pWx
     assert.deepEqual(rendered, ['x-data'])
   })
+
+  it('keeps server.json aligned with package.json for Official MCP Registry publishing', () => {
+    const pkg = JSON.parse(readFileSync(join(repoRoot, 'package.json'), 'utf8'))
+    const serverMeta = JSON.parse(readFileSync(join(repoRoot, 'server.json'), 'utf8'))
+    const mcpSrc = readFileSync(join(repoRoot, 'server', 'mcp.mjs'), 'utf8')
+
+    assert.ok(mcpSrc.startsWith('#!/usr/bin/env node'))
+    assert.equal(pkg.bin?.['c7s-mcp'], './server/mcp.mjs')
+    assert.equal(pkg.mcpName, serverMeta.name)
+    assert.equal(serverMeta.name, 'io.github.elysianx138/c7s')
+    assert.equal(serverMeta.version, pkg.version)
+    assert.equal(serverMeta.packages?.[0]?.registryType, 'npm')
+    assert.equal(serverMeta.packages?.[0]?.identifier, pkg.name)
+    assert.equal(serverMeta.packages?.[0]?.version, pkg.version)
+    assert.equal(serverMeta.packages?.[0]?.transport?.type, 'stdio')
+  })
 })
