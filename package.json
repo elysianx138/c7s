@@ -17,7 +17,7 @@
     "browser-extension"
   ],
   "bin": {
-    "c7s-mcp": "./server/mcp.mjs"
+    "c7s-mcp": "server/mcp.mjs"
   },
   "files": [
     "server/",
@@ -30,7 +30,7 @@
   ],
   "repository": {
     "type": "git",
-    "url": "https://github.com/elysianx138/c7s.git"
+    "url": "git+https://github.com/elysianx138/c7s.git"
   },
   "engines": {
     "node": ">=22.0.0"

@@ -2735,7 +2735,7 @@ describe('Issue regressions (#5, #6, #7)', () => {
     const mcpSrc = readFileSync(join(repoRoot, 'server', 'mcp.mjs'), 'utf8')
 
     assert.ok(mcpSrc.startsWith('#!/usr/bin/env node'))
-    assert.equal(pkg.bin?.['c7s-mcp'], './server/mcp.mjs')
+    assert.equal(pkg.bin?.['c7s-mcp'], 'server/mcp.mjs')
     assert.equal(pkg.mcpName, serverMeta.name)
     assert.equal(serverMeta.name, 'io.github.elysianx138/c7s')
     assert.equal(serverMeta.version, pkg.version)
