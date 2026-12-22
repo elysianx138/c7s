@@ -16,6 +16,7 @@
   <img alt="Local-First" src="https://img.shields.io/badge/Storage-100%25%20Local--First-0F172A?style=flat-square" />
   <img alt="Zero Dependencies" src="https://img.shields.io/badge/Dependencies-Zero%20npm%20install-3B82F6?style=flat-square" />
   <img alt="MCP Server" src="https://img.shields.io/badge/MCP-7%20Tools%20%C2%B7%204%20Resources%20%C2%B7%203%20Prompts-10B981?style=flat-square" />
+  <a href="https://glama.ai/mcp/servers/elysianx138/c7s"><img alt="Glama MCP Server" src="https://glama.ai/mcp/servers/elysianx138/c7s/badges/score.svg" /></a>
   <a href="./LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/License-MIT-64748B?style=flat-square" /></a>
 </p>
 
@@ -149,7 +150,7 @@ Click **Copy for AI** in the dashboard topbar to copy a structured Markdown summ
 
 ### Option 2: Native Stdio MCP Server (Node.js ≥ 22, Zero Dependencies)
 
-[`server/mcp.mjs`](./server/mcp.mjs) implements a standard **stdio JSON-RPC 2.0 MCP Server** using only built-in Node.js modules (no `npm install`). Add this to your MCP client config (Claude Desktop, Cursor, Codex, etc.):
+[`server/mcp.mjs`](./server/mcp.mjs) implements a standard **stdio JSON-RPC 2.0 MCP Server** using only built-in Node.js modules (no `npm install`). Browse the listed tools and quality score on [Glama](https://glama.ai/mcp/servers/elysianx138/c7s). Add this to your MCP client config (Claude Desktop, Cursor, Codex, etc.):
 
 ```json
 {

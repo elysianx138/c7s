@@ -16,6 +16,7 @@
   <img alt="Local-First" src="https://img.shields.io/badge/Storage-100%25%20Local--First-0F172A?style=flat-square" />
   <img alt="Zero Dependencies" src="https://img.shields.io/badge/Dependencies-Zero%20npm%20install-3B82F6?style=flat-square" />
   <img alt="MCP Server" src="https://img.shields.io/badge/MCP-7%20Tools%20%C2%B7%204%20Resources%20%C2%B7%203%20Prompts-10B981?style=flat-square" />
+  <a href="https://glama.ai/mcp/servers/elysianx138/c7s"><img alt="Glama MCP Server" src="https://glama.ai/mcp/servers/elysianx138/c7s/badges/score.svg" /></a>
   <a href="./LICENSE"><img alt="License MIT" src="https://img.shields.io/badge/License-MIT-64748B?style=flat-square" /></a>
 </p>
 
@@ -149,7 +150,7 @@
 
 ### 方式二：原生本地 MCP Server（Node.js ≥ 22，零第三方依赖）
 
-[`server/mcp.mjs`](./server/mcp.mjs) 基于 Node.js 原生模块实现标准 **stdio JSON-RPC 2.0 MCP Server**（无需 `npm install`）。在支持 MCP 的客户端（Claude Desktop、Cursor、Codex 等）中加入以下配置：
+[`server/mcp.mjs`](./server/mcp.mjs) 基于 Node.js 原生模块实现标准 **stdio JSON-RPC 2.0 MCP Server**（无需 `npm install`）。可在 [Glama](https://glama.ai/mcp/servers/elysianx138/c7s) 浏览已收录的工具清单并查看质量评分。在支持 MCP 的客户端（Claude Desktop、Cursor、Codex 等）中加入以下配置：
 
 ```json
 {
