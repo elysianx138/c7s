@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { extname, join, normalize, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AnalyticsStore } from './store.mjs'
+import { completeSyncRequest, enqueueSyncRequest, getPendingSyncRequest } from './sync-queue.mjs'
 
 const hubRoot = fileURLToPath(new URL('../', import.meta.url))
 const workspaceRoot = resolve(hubRoot, '..')
@@ -148,6 +149,26 @@ const server = createServer(async (req, res) => {
     if (pathname === '/api/ingest' && req.method === 'POST') {
       const body = await readJsonBody(req)
       const result = store.ingest(body)
+      return sendJson(res, 200, result, allowedOrigin)
+    }
+
+    if (pathname === '/api/sync-request' && req.method === 'GET') {
+      return sendJson(res, 200, { request: getPendingSyncRequest(store.dataFile) }, allowedOrigin)
+    }
+
+    if (pathname === '/api/sync-request' && req.method === 'POST') {
+      const body = await readJsonBody(req)
+      const result = enqueueSyncRequest(store.dataFile, { platform: body.platform || 'wechat' })
+      return sendJson(res, 200, result, allowedOrigin)
+    }
+
+    if (pathname === '/api/sync-result' && req.method === 'POST') {
+      const body = await readJsonBody(req)
+      const result = completeSyncRequest(store.dataFile, {
+        id: body.id,
+        ok: body.ok,
+        message: body.message,
+      })
       return sendJson(res, 200, result, allowedOrigin)
     }
 

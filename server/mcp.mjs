@@ -7,6 +7,7 @@ import { join, resolve } from 'node:path'
 import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import { AnalyticsStore, PLATFORMS } from './store.mjs'
+import { enqueueSyncRequest, getFreshness, readSyncRequest, SYNC_PLATFORMS } from './sync-queue.mjs'
 
 const hubRoot = fileURLToPath(new URL('../', import.meta.url))
 const workspaceRoot = resolve(hubRoot, '..')
@@ -361,6 +362,18 @@ const TOOLS = [
       required: ['articleSlug', 'note'],
     },
   },
+  {
+    name: 'request_sync',
+    description: 'Queue an on-demand local sync request for the browser extension (via the loopback mirror queue) and optionally wait briefly for fresh data. Respects a 60s cooldown to avoid platform rate limits.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        platform: { type: 'string', enum: SYNC_PLATFORMS, description: 'Target platform to refresh (defaults to wechat)' },
+        waitSeconds: { type: 'number', description: 'Optional seconds to wait for extension completion (0-30, default 15)' },
+      },
+      required: [],
+    },
+  },
 ]
 
 const RESOURCES = [
@@ -456,7 +469,8 @@ function executeTool(name, args = {}) {
   const platform = normPlatform(args.platform)
 
   if (name === 'get_account_overview') {
-    return buildOverviewData(args.range || 'all', platform)
+    const overview = buildOverviewData(args.range || 'all', platform)
+    return { ...overview, freshness: getFreshness(overview.updatedAt) }
   }
 
   if (name === 'list_articles') {
@@ -676,6 +690,30 @@ function executeTool(name, args = {}) {
     return store.saveNote({ articleSlug: args.articleSlug, note: args.note })
   }
 
+  if (name === 'request_sync') {
+    const target = args.platform || 'wechat'
+    const enq = enqueueSyncRequest(store.dataFile, { platform: target })
+    const freshness = getFreshness(store.readDb().updatedAt)
+    if (enq.cooldown) {
+      return {
+        ok: true,
+        status: 'cooldown',
+        retryAfterSec: enq.retryAfterSec,
+        request: enq.request,
+        freshness,
+        message: `Cooldown active (${enq.retryAfterSec}s left). Returning current snapshot metadata.`,
+      }
+    }
+    return {
+      ok: true,
+      status: 'pending',
+      deduplicated: Boolean(enq.deduplicated),
+      request: enq.request,
+      freshness,
+      message: 'Sync request queued locally. Waiting for extension poll.',
+    }
+  }
+
   throw new Error(`Unknown tool: ${name}`)
 }
 
@@ -775,7 +813,57 @@ function handleRequest(req) {
     }
 
     if (method === 'tools/call') {
-      const result = executeTool(params?.name, params?.arguments || {})
+      const toolName = params?.name
+      const toolArgs = params?.arguments || {}
+      const result = executeTool(toolName, toolArgs)
+      if (toolName === 'request_sync' && result.status === 'pending') {
+        const waitSec = Math.min(30, Math.max(0, Number(toolArgs.waitSeconds ?? 15)))
+        if (waitSec > 0) {
+          const reqId = result.request?.id
+          const deadline = Date.now() + waitSec * 1000
+          const poll = () => {
+            const cur = readSyncRequest(store.dataFile)
+            if (cur && cur.id === reqId && cur.status !== 'pending') {
+              const freshness = getFreshness(store.readDb().updatedAt)
+              return sendResponse({
+                jsonrpc: '2.0',
+                id,
+                result: {
+                  content: [{
+                    type: 'text',
+                    text: JSON.stringify({
+                      ok: cur.status === 'done',
+                      status: cur.status,
+                      request: cur,
+                      freshness,
+                      message: cur.message || (cur.status === 'done' ? 'Sync completed.' : 'Sync failed.'),
+                    }, null, 2),
+                  }],
+                },
+              })
+            }
+            if (Date.now() >= deadline) {
+              return sendResponse({
+                jsonrpc: '2.0',
+                id,
+                result: {
+                  content: [{
+                    type: 'text',
+                    text: JSON.stringify({
+                      ...result,
+                      freshness: getFreshness(store.readDb().updatedAt),
+                      message: `Sync request ${reqId} is still pending after ${waitSec}s. Ensure the browser is open with c7s extension (MCP auto-sync enabled) and the local mirror is running.`,
+                    }, null, 2),
+                  }],
+                },
+              })
+            }
+            setTimeout(poll, 500)
+          }
+          setTimeout(poll, 500)
+          return
+        }
+      }
       return sendResponse({
         jsonrpc: '2.0',
         id,

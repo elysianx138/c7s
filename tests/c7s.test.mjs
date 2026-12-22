@@ -348,6 +348,7 @@ describe('5. Real Subprocess MCP Stdio Contract (server/mcp.mjs)', () => {
         'compare_groups',
         'get_article_detail',
         'save_article_note',
+        'request_sync',
       ],
     )
     assert.deepEqual(
@@ -2746,5 +2747,107 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.equal(serverMeta.packages?.[0]?.identifier, pkg.name)
     assert.equal(serverMeta.packages?.[0]?.version, pkg.version)
     assert.equal(serverMeta.packages?.[0]?.transport?.type, 'stdio')
+  })
+
+  it('supports MCP on-demand request_sync queue, cooldown, freshness, and mirror auth endpoints', async t => {
+    const {
+      completeSyncRequest,
+      enqueueSyncRequest,
+      getFreshness,
+      getPendingSyncRequest,
+    } = await import('../server/sync-queue.mjs')
+
+    const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-mcp-sync-q-'))
+    t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
+    const dataFile = join(tmpDir, 'metrics.json')
+    const baseNow = Date.parse('2026-12-22T05:00:00.000Z')
+
+    // Enqueue, deduplicate while pending, complete, and enforce 60s cooldown
+    const first = enqueueSyncRequest(dataFile, { platform: 'wechat', now: baseNow })
+    assert.equal(first.queued, true)
+    assert.equal(getPendingSyncRequest(dataFile, { now: baseNow + 1000 })?.id, first.request.id)
+
+    const dup = enqueueSyncRequest(dataFile, { platform: 'wechat', now: baseNow + 2000 })
+    assert.equal(dup.queued, false)
+    assert.equal(dup.deduplicated, true)
+
+    const done = completeSyncRequest(dataFile, { id: first.request.id, ok: true, message: 'ok', now: baseNow + 5000 })
+    assert.equal(done.ok, true)
+    assert.equal(getPendingSyncRequest(dataFile, { now: baseNow + 6000 }), null)
+
+    const cool = enqueueSyncRequest(dataFile, { platform: 'wechat', now: baseNow + 15_000 })
+    assert.equal(cool.queued, false)
+    assert.equal(cool.cooldown, true)
+    assert.ok(cool.retryAfterSec >= 40)
+
+    const afterCool = enqueueSyncRequest(dataFile, { platform: 'wechat', now: baseNow + 70_000 })
+    assert.equal(afterCool.queued, true)
+
+    // Freshness helper
+    assert.equal(getFreshness(null, 30, baseNow).isStale, true)
+    assert.equal(getFreshness(new Date(baseNow - 5 * 60_000).toISOString(), 30, baseNow).isStale, false)
+    assert.equal(getFreshness(new Date(baseNow - 45 * 60_000).toISOString(), 30, baseNow).isStale, true)
+
+    // HTTP mirror endpoints respect C7S_ALLOWED_ORIGINS + C7S_MIRROR_TOKEN
+    const port = 18910 + Math.floor(Math.random() * 400)
+    const extOrigin = 'chrome-extension://c7s-sync-test'
+    const mirror = spawn(process.execPath, [join(repoRoot, 'server/index.mjs')], {
+      env: {
+        ...process.env,
+        ANALYTICS_PORT: String(port),
+        ANALYTICS_DB: dataFile,
+        ARTICLES_DIR: tmpDir,
+        C7S_ALLOWED_ORIGINS: extOrigin,
+        C7S_MIRROR_TOKEN: 'sync-secret',
+      },
+      stdio: 'ignore',
+    })
+    t.after(() => mirror.kill())
+    await new Promise(resolve => setTimeout(resolve, 350))
+
+    const unauth = await fetch(`http://127.0.0.1:${port}/api/sync-request`, { headers: { Origin: extOrigin } })
+    assert.equal(unauth.status, 401)
+    const evil = await fetch(`http://127.0.0.1:${port}/api/sync-request`, { headers: { Origin: 'https://evil.example' } })
+    assert.equal(evil.status, 403)
+    const pendingRes = await fetch(`http://127.0.0.1:${port}/api/sync-request`, {
+      headers: { Origin: extOrigin, Authorization: 'Bearer sync-secret' },
+    })
+    assert.equal(pendingRes.status, 200)
+    const pendingJson = await pendingRes.json()
+    assert.equal(pendingJson.request?.id, afterCool.request.id)
+
+    const resultRes = await fetch(`http://127.0.0.1:${port}/api/sync-result`, {
+      method: 'POST',
+      headers: { Origin: extOrigin, Authorization: 'Bearer sync-secret', 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: afterCool.request.id, ok: true, message: 'synced 12 items' }),
+    })
+    assert.equal(resultRes.status, 200)
+
+    // Extension toggle & background poll wiring present without adding manifest permissions
+    assert.match(readFileSync(join(extensionDir, 'popup.html'), 'utf8'), /id="allowMcpSync"/)
+    assert.match(readFileSync(join(extensionDir, 'popup.js'), 'utf8'), /allowMcpSync/)
+    assert.match(readFileSync(join(extensionDir, 'background.js'), 'utf8'), /c7s-mcp-sync-poll/)
+    assert.match(readFileSync(join(extensionDir, 'background.js'), 'utf8'), /fetchPendingSyncRequest\(/)
+    assert.match(readFileSync(join(extensionDir, 'background.js'), 'utf8'), /reportSyncResult\(/)
+
+    // Real MCP stdio handshake exposes request_sync and freshness
+    const mcp = spawn(process.execPath, [join(repoRoot, 'server/mcp.mjs')], {
+      env: { ...process.env, C7S_DATA_FILE: dataFile, ARTICLES_DIR: tmpDir },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    t.after(() => mcp.kill())
+    let out = ''
+    mcp.stdout.on('data', chunk => { out += chunk.toString('utf8') })
+    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list', params: {} }) + '\n')
+    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 2, method: 'tools/call', params: { name: 'get_account_overview', arguments: {} } }) + '\n')
+    mcp.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 3, method: 'tools/call', params: { name: 'request_sync', arguments: { platform: 'wechat', waitSeconds: 0 } } }) + '\n')
+    await new Promise(resolve => setTimeout(resolve, 350))
+    const lines = out.trim().split('\n').map(l => JSON.parse(l))
+    assert.ok(lines[0].result.tools.some(tool => tool.name === 'request_sync'))
+    const ov = JSON.parse(lines[1].result.content[0].text)
+    assert.ok(ov.freshness && typeof ov.freshness.isStale === 'boolean')
+    const rs = JSON.parse(lines[2].result.content[0].text)
+    assert.equal(rs.ok, true)
+    assert.ok(['pending', 'cooldown'].includes(rs.status))
   })
 })

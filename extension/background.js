@@ -1,11 +1,12 @@
 import { handleDemoNavigation, answerDashboard } from './demo-handoff.js'
 import { syncChannels } from './channels-adapter.js'
-import { postToMirror } from './mirror-client.js'
+import { fetchPendingSyncRequest, postToMirror, reportSyncResult } from './mirror-client.js'
 import { importLocalDbBackup, ingestLocalPayload, migrateLegacyNotesToPlatform, saveLocalNote } from './local-store.js'
 import { hasXPermission, syncX } from './x-adapter.js'
 
 const DEFAULT_HUB_URL = 'http://127.0.0.1:8810'
 const ALARM_NAME = 'doocs-wechat-sync'
+const MCP_POLL_ALARM = 'c7s-mcp-sync-poll'
 
 function formatDate(d) {
   const y = d.getFullYear()
@@ -876,6 +877,11 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
 chrome.runtime.onInstalled.addListener(async () => {
   const { intervalMinutes } = await getSettings()
   await applySchedule(intervalMinutes)
+  chrome.alarms.create(MCP_POLL_ALARM, { periodInMinutes: 1 })
+})
+
+chrome.runtime.onStartup?.addListener(() => {
+  chrome.alarms.create(MCP_POLL_ALARM, { periodInMinutes: 1 })
 })
 
 let activeSyncs = 0
@@ -889,9 +895,56 @@ async function trackSync(fn) {
   }
 }
 
+async function pollMcpSyncRequest() {
+  if (activeSyncs > 0) return
+  const cfg = await chrome.storage.local.get({ allowMcpSync: true })
+  if (!cfg.allowMcpSync) return
+  const settings = await getSettings()
+  const req = await fetchPendingSyncRequest(settings.hubUrl)
+  if (!req?.id) return
+
+  const platform = req.platform || 'wechat'
+  let res
+  try {
+    if (platform === 'x') {
+      if (!(await hasXPermission())) {
+        await reportSyncResult(settings.hubUrl, { id: req.id, ok: false, message: '未授予 X 访问权限，无法后台同步' })
+        return
+      }
+      res = await trackSync(() => syncX({ source: 'mcp', hubUrl: settings.hubUrl }))
+    }
+    else if (platform === 'wechat_channels') {
+      const hasCh = await chrome.permissions.contains({ origins: ['https://channels.weixin.qq.com/*'] })
+      if (!hasCh) {
+        await reportSyncResult(settings.hubUrl, { id: req.id, ok: false, message: '未授予视频号访问权限，无法后台同步' })
+        return
+      }
+      res = await trackSync(() => syncChannels({ source: 'mcp', hubUrl: settings.hubUrl }))
+    }
+    else {
+      res = await trackSync(() => syncWechat('mcp'))
+    }
+    await reportSyncResult(settings.hubUrl, {
+      id: req.id,
+      ok: Boolean(res?.ok),
+      message: res?.message || (res?.ok ? '同步成功' : '同步失败'),
+    })
+  }
+  catch (err) {
+    await reportSyncResult(settings.hubUrl, {
+      id: req.id,
+      ok: false,
+      message: err instanceof Error ? err.message : String(err),
+    })
+  }
+}
+
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === ALARM_NAME) {
     trackSync(() => syncWechat('schedule'))
+  }
+  else if (alarm.name === MCP_POLL_ALARM) {
+    pollMcpSyncRequest().catch(() => {})
   }
 })
 
