@@ -693,7 +693,9 @@ function executeTool(name, args = {}) {
   if (name === 'request_sync') {
     const target = args.platform || 'wechat'
     const enq = enqueueSyncRequest(store.dataFile, { platform: target })
-    const freshness = getFreshness(store.readDb().updatedAt)
+    let freshness
+    try { freshness = getFreshness(store.readDb().updatedAt) }
+    catch { freshness = { updatedAt: null, ageMinutes: null, isStale: true, readError: true } }
     if (enq.cooldown) {
       return {
         ok: true,
@@ -822,43 +824,55 @@ function handleRequest(req) {
           const reqId = result.request?.id
           const deadline = Date.now() + waitSec * 1000
           const poll = () => {
-            const cur = readSyncRequest(store.dataFile)
-            if (cur && cur.id === reqId && cur.status !== 'pending') {
-              const freshness = getFreshness(store.readDb().updatedAt)
+            try {
+              const cur = readSyncRequest(store.dataFile)
+              const safeFreshness = () => {
+                try { return getFreshness(store.readDb().updatedAt) }
+                catch { return { updatedAt: null, ageMinutes: null, isStale: true, readError: true } }
+              }
+              if (cur && cur.id === reqId && cur.status !== 'pending') {
+                return sendResponse({
+                  jsonrpc: '2.0',
+                  id,
+                  result: {
+                    content: [{
+                      type: 'text',
+                      text: JSON.stringify({
+                        ok: cur.status === 'done',
+                        status: cur.status,
+                        request: cur,
+                        freshness: safeFreshness(),
+                        message: cur.message || (cur.status === 'done' ? 'Sync completed.' : 'Sync failed.'),
+                      }, null, 2),
+                    }],
+                  },
+                })
+              }
+              if (Date.now() >= deadline) {
+                return sendResponse({
+                  jsonrpc: '2.0',
+                  id,
+                  result: {
+                    content: [{
+                      type: 'text',
+                      text: JSON.stringify({
+                        ...result,
+                        freshness: safeFreshness(),
+                        message: `Sync request ${reqId} is still pending after ${waitSec}s. Ensure the browser is open with c7s extension (MCP auto-sync enabled) and the local mirror is running.`,
+                      }, null, 2),
+                    }],
+                  },
+                })
+              }
+              setTimeout(poll, 500)
+            }
+            catch (err) {
               return sendResponse({
                 jsonrpc: '2.0',
                 id,
-                result: {
-                  content: [{
-                    type: 'text',
-                    text: JSON.stringify({
-                      ok: cur.status === 'done',
-                      status: cur.status,
-                      request: cur,
-                      freshness,
-                      message: cur.message || (cur.status === 'done' ? 'Sync completed.' : 'Sync failed.'),
-                    }, null, 2),
-                  }],
-                },
+                error: { code: -32000, message: err instanceof Error ? err.message : String(err) },
               })
             }
-            if (Date.now() >= deadline) {
-              return sendResponse({
-                jsonrpc: '2.0',
-                id,
-                result: {
-                  content: [{
-                    type: 'text',
-                    text: JSON.stringify({
-                      ...result,
-                      freshness: getFreshness(store.readDb().updatedAt),
-                      message: `Sync request ${reqId} is still pending after ${waitSec}s. Ensure the browser is open with c7s extension (MCP auto-sync enabled) and the local mirror is running.`,
-                    }, null, 2),
-                  }],
-                },
-              })
-            }
-            setTimeout(poll, 500)
           }
           setTimeout(poll, 500)
           return

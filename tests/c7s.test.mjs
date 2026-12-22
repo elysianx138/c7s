@@ -2760,7 +2760,7 @@ describe('Issue regressions (#5, #6, #7)', () => {
     const tmpDir = mkdtempSync(join(tmpdir(), 'c7s-mcp-sync-q-'))
     t.after(() => rmSync(tmpDir, { recursive: true, force: true }))
     const dataFile = join(tmpDir, 'metrics.json')
-    const baseNow = Date.parse('2026-12-22T05:00:00.000Z')
+    const baseNow = Date.now() - 80_000
 
     // Enqueue, deduplicate while pending, complete, and enforce 60s cooldown
     const first = enqueueSyncRequest(dataFile, { platform: 'wechat', now: baseNow })
@@ -2782,6 +2782,18 @@ describe('Issue regressions (#5, #6, #7)', () => {
 
     const afterCool = enqueueSyncRequest(dataFile, { platform: 'wechat', now: baseNow + 70_000 })
     assert.equal(afterCool.queued, true)
+
+    // Cross-platform alternation must NOT bypass wechat's 60s cooldown, and missing id is rejected
+    const xReq = enqueueSyncRequest(dataFile, { platform: 'x', now: baseNow + 71_000 })
+    assert.equal(xReq.queued, true)
+    const wxBlocked = enqueueSyncRequest(dataFile, { platform: 'wechat', now: baseNow + 72_000 })
+    assert.equal(wxBlocked.queued, false)
+    assert.equal(wxBlocked.cooldown, true)
+    assert.equal(completeSyncRequest(dataFile, { ok: true }).ok, false)
+
+    // Restore pending wechat request at current time for live HTTP test
+    const liveReq = enqueueSyncRequest(dataFile, { platform: 'wechat', now: baseNow + 140_000 })
+    assert.equal(liveReq.queued, true)
 
     // Freshness helper
     assert.equal(getFreshness(null, 30, baseNow).isStale, true)
@@ -2814,21 +2826,27 @@ describe('Issue regressions (#5, #6, #7)', () => {
     })
     assert.equal(pendingRes.status, 200)
     const pendingJson = await pendingRes.json()
-    assert.equal(pendingJson.request?.id, afterCool.request.id)
+    assert.equal(pendingJson.request?.id, liveReq.request.id)
 
     const resultRes = await fetch(`http://127.0.0.1:${port}/api/sync-result`, {
       method: 'POST',
       headers: { Origin: extOrigin, Authorization: 'Bearer sync-secret', 'Content-Type': 'application/json' },
-      body: JSON.stringify({ id: afterCool.request.id, ok: true, message: 'synced 12 items' }),
+      body: JSON.stringify({ id: liveReq.request.id, ok: true, message: 'synced 12 items' }),
     })
     assert.equal(resultRes.status, 200)
 
-    // Extension toggle & background poll wiring present without adding manifest permissions
+    // Extension toggle, poll signatures, busy guard & wakeup alarm wiring
+    const bgSrc = readFileSync(join(extensionDir, 'background.js'), 'utf8')
     assert.match(readFileSync(join(extensionDir, 'popup.html'), 'utf8'), /id="allowMcpSync"/)
     assert.match(readFileSync(join(extensionDir, 'popup.js'), 'utf8'), /allowMcpSync/)
-    assert.match(readFileSync(join(extensionDir, 'background.js'), 'utf8'), /c7s-mcp-sync-poll/)
-    assert.match(readFileSync(join(extensionDir, 'background.js'), 'utf8'), /fetchPendingSyncRequest\(/)
-    assert.match(readFileSync(join(extensionDir, 'background.js'), 'utf8'), /reportSyncResult\(/)
+    assert.match(bgSrc, /c7s-mcp-sync-poll/)
+    assert.match(bgSrc, /ensureMcpPollAlarm\(\)/)
+    assert.match(bgSrc, /mcpPollBusy/)
+    assert.match(bgSrc, /handledMcpRequestIds/)
+    assert.match(bgSrc, /syncX\('mcp', \{ hubUrl: settings\.hubUrl \}\)/)
+    assert.match(bgSrc, /syncChannels\('mcp', \{ hubUrl: settings\.hubUrl \}\)/)
+    assert.match(bgSrc, /fetchPendingSyncRequest\(/)
+    assert.match(bgSrc, /reportSyncResult\(/)
 
     // Real MCP stdio handshake exposes request_sync and freshness
     const mcp = spawn(process.execPath, [join(repoRoot, 'server/mcp.mjs')], {
@@ -2849,5 +2867,23 @@ describe('Issue regressions (#5, #6, #7)', () => {
     const rs = JSON.parse(lines[2].result.content[0].text)
     assert.equal(rs.ok, true)
     assert.ok(['pending', 'cooldown'].includes(rs.status))
+
+    // MCP poll() must survive corrupted metrics.json without crashing stdio loop
+    const badDataFile = join(tmpDir, 'bad-metrics.json')
+    writeFileSync(badDataFile, '{broken', 'utf8')
+    const mcpBad = spawn(process.execPath, [join(repoRoot, 'server/mcp.mjs')], {
+      env: { ...process.env, C7S_DATA_FILE: badDataFile, ARTICLES_DIR: tmpDir },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    t.after(() => mcpBad.kill())
+    let badOut = ''
+    mcpBad.stdout.on('data', chunk => { badOut += chunk.toString('utf8') })
+    mcpBad.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'request_sync', arguments: { platform: 'wechat', waitSeconds: 1 } } }) + '\n')
+    await new Promise(resolve => setTimeout(resolve, 1400))
+    const badLines = badOut.trim().split('\n').filter(Boolean).map(l => JSON.parse(l))
+    assert.equal(badLines.length, 1)
+    assert.equal(badLines[0].id, 1)
+    assert.equal(badLines[0].error, undefined)
+    assert.equal(JSON.parse(badLines[0].result.content[0].text).freshness.readError, true)
   })
 })

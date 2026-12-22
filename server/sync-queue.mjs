@@ -1,12 +1,54 @@
-import { existsSync, mkdirSync, readFileSync, renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 
 export const SYNC_COOLDOWN_MS = 60_000
 export const SYNC_REQUEST_TTL_MS = 10 * 60_000
 export const SYNC_PLATFORMS = ['wechat', 'x', 'wechat_channels']
 
+const SLEEP_BUF = new Int32Array(new SharedArrayBuffer(4))
+
+function sleepSync(ms) {
+  Atomics.wait(SLEEP_BUF, 0, 0, ms)
+}
+
 export function syncQueueFile(dataFile) {
   return join(dirname(dataFile), 'sync-request.json')
+}
+
+function withQueueLock(dataFile, fn) {
+  const file = syncQueueFile(dataFile)
+  mkdirSync(dirname(file), { recursive: true })
+  const lockFile = `${file}.lock`
+  const deadline = Date.now() + 5_000
+  let fd = null
+  while (fd === null) {
+    try {
+      fd = openSync(lockFile, 'wx')
+      writeFileSync(fd, `${process.pid}:${Date.now()}`, 'utf8')
+    }
+    catch (err) {
+      if (err?.code !== 'EEXIST' && err?.code !== 'EPERM' && err?.code !== 'EACCES') throw err
+      try {
+        const st = statSync(lockFile)
+        if (Date.now() - st.mtimeMs > 15_000) {
+          unlinkSync(lockFile)
+          continue
+        }
+      }
+      catch {}
+      if (Date.now() > deadline) {
+        throw new Error(`Timed out acquiring sync queue lock: ${lockFile}`)
+      }
+      sleepSync(15)
+    }
+  }
+  try {
+    return fn()
+  }
+  finally {
+    try { closeSync(fd) } catch {}
+    try { unlinkSync(lockFile) } catch {}
+  }
 }
 
 export function readSyncRequest(dataFile) {
@@ -41,28 +83,43 @@ export function enqueueSyncRequest(dataFile, { platform = 'wechat', cooldownMs =
   if (!target) {
     throw new Error(`Invalid platform "${platform}". Expected one of: ${SYNC_PLATFORMS.join(', ')}`)
   }
-  const existing = readSyncRequest(dataFile)
-  if (existing && existing.status === 'pending') {
-    const ageMs = now - new Date(existing.requestedAt || 0).getTime()
-    if (Number.isFinite(ageMs) && ageMs < SYNC_REQUEST_TTL_MS && existing.platform === target) {
-      return { queued: false, deduplicated: true, request: existing }
+  return withQueueLock(dataFile, () => {
+    const existing = readSyncRequest(dataFile)
+    const lastByPlatform = existing?.lastByPlatform && typeof existing.lastByPlatform === 'object'
+      ? { ...existing.lastByPlatform }
+      : {}
+    if (existing?.platform && (existing.completedAt || existing.requestedAt) && !lastByPlatform[existing.platform]) {
+      lastByPlatform[existing.platform] = existing.completedAt || existing.requestedAt
     }
-  }
-  if (existing && existing.platform === target && existing.requestedAt) {
-    const lastMs = new Date(existing.completedAt || existing.requestedAt).getTime()
-    if (Number.isFinite(lastMs) && (now - lastMs) < cooldownMs) {
-      const retryAfterSec = Math.max(1, Math.ceil((cooldownMs - (now - lastMs)) / 1000))
-      return { queued: false, cooldown: true, retryAfterSec, request: existing }
+
+    if (existing && existing.status === 'pending') {
+      const ageMs = now - new Date(existing.requestedAt || 0).getTime()
+      if (Number.isFinite(ageMs) && ageMs < SYNC_REQUEST_TTL_MS && existing.platform === target) {
+        return { queued: false, deduplicated: true, request: existing }
+      }
     }
-  }
-  const request = {
-    id: `sr_${now}_${Math.random().toString(36).slice(2, 8)}`,
-    platform: target,
-    status: 'pending',
-    requestedAt: new Date(now).toISOString(),
-  }
-  writeSyncRequest(dataFile, request)
-  return { queued: true, request }
+
+    const lastIso = lastByPlatform[target]
+    if (lastIso) {
+      const lastMs = new Date(lastIso).getTime()
+      if (Number.isFinite(lastMs) && (now - lastMs) < cooldownMs) {
+        const retryAfterSec = Math.max(1, Math.ceil((cooldownMs - (now - lastMs)) / 1000))
+        return { queued: false, cooldown: true, retryAfterSec, request: existing }
+      }
+    }
+
+    const requestedAt = new Date(now).toISOString()
+    lastByPlatform[target] = requestedAt
+    const request = {
+      id: `sr_${now}_${Math.random().toString(36).slice(2, 8)}`,
+      platform: target,
+      status: 'pending',
+      requestedAt,
+      lastByPlatform,
+    }
+    writeSyncRequest(dataFile, request)
+    return { queued: true, request }
+  })
 }
 
 export function getPendingSyncRequest(dataFile, { now = Date.now() } = {}) {
@@ -74,19 +131,30 @@ export function getPendingSyncRequest(dataFile, { now = Date.now() } = {}) {
 }
 
 export function completeSyncRequest(dataFile, { id, ok = true, message = '', now = Date.now() } = {}) {
-  const current = readSyncRequest(dataFile)
-  if (!current || (id && current.id !== id)) {
-    return { ok: false, error: 'Sync request not found or superseded' }
+  if (!id || typeof id !== 'string') {
+    return { ok: false, error: 'Missing sync request id' }
   }
-  const updated = {
-    ...current,
-    status: ok ? 'done' : 'failed',
-    ok: Boolean(ok),
-    message: String(message || ''),
-    completedAt: new Date(now).toISOString(),
-  }
-  writeSyncRequest(dataFile, updated)
-  return { ok: true, request: updated }
+  return withQueueLock(dataFile, () => {
+    const current = readSyncRequest(dataFile)
+    if (!current || current.id !== id) {
+      return { ok: false, error: 'Sync request not found or superseded' }
+    }
+    const completedAt = new Date(now).toISOString()
+    const lastByPlatform = current.lastByPlatform && typeof current.lastByPlatform === 'object'
+      ? { ...current.lastByPlatform }
+      : {}
+    if (current.platform) lastByPlatform[current.platform] = completedAt
+    const updated = {
+      ...current,
+      status: ok ? 'done' : 'failed',
+      ok: Boolean(ok),
+      message: String(message || ''),
+      completedAt,
+      lastByPlatform,
+    }
+    writeSyncRequest(dataFile, updated)
+    return { ok: true, request: updated }
+  })
 }
 
 export function getFreshness(updatedAt, staleAfterMinutes = 30, now = Date.now()) {

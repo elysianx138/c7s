@@ -874,6 +874,12 @@ chrome.tabs.onUpdated.addListener((id, change, tab) => {
   }
 })
 
+function ensureMcpPollAlarm() {
+  chrome.alarms.get?.(MCP_POLL_ALARM, (existing) => {
+    if (!existing) chrome.alarms.create(MCP_POLL_ALARM, { periodInMinutes: 1 })
+  })
+}
+
 chrome.runtime.onInstalled.addListener(async () => {
   const { intervalMinutes } = await getSettings()
   await applySchedule(intervalMinutes)
@@ -884,7 +890,20 @@ chrome.runtime.onStartup?.addListener(() => {
   chrome.alarms.create(MCP_POLL_ALARM, { periodInMinutes: 1 })
 })
 
+ensureMcpPollAlarm()
+
 let activeSyncs = 0
+let mcpPollBusy = false
+const handledMcpRequestIds = new Set()
+
+function rememberHandledMcpRequest(id) {
+  handledMcpRequestIds.add(id)
+  if (handledMcpRequestIds.size > 100) {
+    const first = handledMcpRequestIds.values().next().value
+    handledMcpRequestIds.delete(first)
+  }
+}
+
 async function trackSync(fn) {
   activeSyncs++
   try {
@@ -896,51 +915,60 @@ async function trackSync(fn) {
 }
 
 async function pollMcpSyncRequest() {
-  if (activeSyncs > 0) return
-  const cfg = await chrome.storage.local.get({ allowMcpSync: true })
-  if (!cfg.allowMcpSync) return
-  const settings = await getSettings()
-  const req = await fetchPendingSyncRequest(settings.hubUrl)
-  if (!req?.id) return
-
-  const platform = req.platform || 'wechat'
-  let res
+  if (mcpPollBusy || activeSyncs > 0) return
+  mcpPollBusy = true
   try {
-    if (platform === 'x') {
-      if (!(await hasXPermission())) {
-        await reportSyncResult(settings.hubUrl, { id: req.id, ok: false, message: '未授予 X 访问权限，无法后台同步' })
-        return
+    const cfg = await chrome.storage.local.get({ allowMcpSync: true })
+    if (!cfg.allowMcpSync) return
+    const settings = await getSettings()
+    const req = await fetchPendingSyncRequest(settings.hubUrl)
+    if (!req?.id || handledMcpRequestIds.has(req.id)) return
+    if (activeSyncs > 0) return
+
+    rememberHandledMcpRequest(req.id)
+    const platform = req.platform || 'wechat'
+    let res
+    try {
+      if (platform === 'x') {
+        if (!(await hasXPermission())) {
+          await reportSyncResult(settings.hubUrl, { id: req.id, ok: false, message: '未授予 X 访问权限，无法后台同步' })
+          return
+        }
+        res = await trackSync(() => syncX('mcp', { hubUrl: settings.hubUrl }))
       }
-      res = await trackSync(() => syncX({ source: 'mcp', hubUrl: settings.hubUrl }))
-    }
-    else if (platform === 'wechat_channels') {
-      const hasCh = await chrome.permissions.contains({ origins: ['https://channels.weixin.qq.com/*'] })
-      if (!hasCh) {
-        await reportSyncResult(settings.hubUrl, { id: req.id, ok: false, message: '未授予视频号访问权限，无法后台同步' })
-        return
+      else if (platform === 'wechat_channels') {
+        const hasCh = await chrome.permissions.contains({ origins: ['https://channels.weixin.qq.com/*'] })
+        if (!hasCh) {
+          await reportSyncResult(settings.hubUrl, { id: req.id, ok: false, message: '未授予视频号访问权限，无法后台同步' })
+          return
+        }
+        res = await trackSync(() => syncChannels('mcp', { hubUrl: settings.hubUrl }))
       }
-      res = await trackSync(() => syncChannels({ source: 'mcp', hubUrl: settings.hubUrl }))
+      else {
+        res = await trackSync(() => syncWechat('mcp'))
+      }
+      await reportSyncResult(settings.hubUrl, {
+        id: req.id,
+        ok: Boolean(res?.ok),
+        message: res?.message || (res?.ok ? '同步成功' : '同步失败'),
+      })
     }
-    else {
-      res = await trackSync(() => syncWechat('mcp'))
+    catch (err) {
+      await reportSyncResult(settings.hubUrl, {
+        id: req.id,
+        ok: false,
+        message: err instanceof Error ? err.message : String(err),
+      })
     }
-    await reportSyncResult(settings.hubUrl, {
-      id: req.id,
-      ok: Boolean(res?.ok),
-      message: res?.message || (res?.ok ? '同步成功' : '同步失败'),
-    })
   }
-  catch (err) {
-    await reportSyncResult(settings.hubUrl, {
-      id: req.id,
-      ok: false,
-      message: err instanceof Error ? err.message : String(err),
-    })
+  finally {
+    mcpPollBusy = false
   }
 }
 
 chrome.alarms.onAlarm.addListener((alarm) => {
   if (alarm.name === ALARM_NAME) {
+    if (activeSyncs > 0) return
     trackSync(() => syncWechat('schedule'))
   }
   else if (alarm.name === MCP_POLL_ALARM) {
