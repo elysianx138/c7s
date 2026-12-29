@@ -14,6 +14,11 @@ function formatDate(d) {
   return `${y}-${m}-${day}`
 }
 
+function formatTsLocalDate(tsSec) {
+  const n = Number(tsSec)
+  return Number.isFinite(n) && n > 0 ? formatDate(new Date(n * 1000)) : ''
+}
+
 async function getSettings() {
   const res = await chrome.storage.local.get({
     hubUrl: DEFAULT_HUB_URL,
@@ -98,9 +103,8 @@ function parsePublishListJson(data) {
       const msg = appmsgex[i]
       if (!msg?.title && !msg?.digest) continue
       const stat = msg.appmsg_stat || msg.stat || sentResults[i] || {}
-      const publishedAt = (msg.create_time || msg.update_time || info?.sent_info?.time)
-        ? new Date(Number(msg.create_time || msg.update_time || info.sent_info.time) * 1000).toISOString().slice(0, 10)
-        : new Date().toISOString().slice(0, 10)
+      const publishTs = info?.sent_info?.time || msg.update_time || msg.create_time
+      const publishedAt = formatTsLocalDate(publishTs) || formatDate(new Date())
       const rawAid = msg.appmsgid
         ? (appmsgex.length > 1 && i > 0 ? `${msg.appmsgid}_${msg.itemidx || (i + 1)}` : String(msg.appmsgid))
         : String(msg.aid || msg.title || msg.digest).replace(/_1$/, '')
@@ -567,12 +571,13 @@ async function fetchWechatFromApi(token) {
         ? (infoList.length > 1 && i > 0 ? `${msg.appmsgid}_${msg.itemidx || (i + 1)}` : String(msg.appmsgid))
         : String(msg.aid || title).replace(/_1$/, '')
       const appmsgid = msg.appmsgid ? String(msg.appmsgid) : ''
+      const sentDate = formatTsLocalDate(sent.sent_time)
       const existing = findExisting({ platformArticleId: String(rawAid), appmsgid, title })
       const target = existing || {
         platformArticleId: String(rawAid),
         appmsgid,
         title,
-        publishedAt: sent.sent_time ? new Date(Number(sent.sent_time) * 1000).toISOString().slice(0, 10) : endDate,
+        publishedAt: sentDate || endDate,
         url: msg.content_url || '',
         views: 0,
         likes: 0,
@@ -581,6 +586,7 @@ async function fetchWechatFromApi(token) {
         followers: 0,
         completionRate: 0,
       }
+      if (sentDate) target.publishedAt = sentDate
       target.views = pickNum(msg.read_num, msg.read_count, target.views)
       target.likes = pickNum(msg.old_like_num, msg.like_num, msg.praise_num, target.likes)
       target.shares = pickNum(msg.share_num, msg.forward_num, target.shares)
