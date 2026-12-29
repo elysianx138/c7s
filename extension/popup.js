@@ -18,6 +18,8 @@ const moreLabel = document.getElementById('moreLabel')
 const scheduleLabel = document.getElementById('scheduleLabel')
 const mirrorTokenLabel = document.getElementById('mirrorTokenLabel')
 const mirrorTokenInput = document.getElementById('mirrorTokenInput')
+const allowMcpSyncLabel = document.getElementById('allowMcpSyncLabel')
+const allowMcpSync = document.getElementById('allowMcpSync')
 const linkWechatAdmin = document.getElementById('linkWechatAdmin')
 const trustTag = document.getElementById('trustTag')
 const ghStarTop = document.getElementById('ghStarTop')
@@ -71,6 +73,7 @@ function applyLang(nextLang) {
   if (scheduleLabel) scheduleLabel.textContent = t('定时自动拉取', 'Auto-sync interval')
   if (mirrorTokenLabel) mirrorTokenLabel.textContent = t('镜像令牌', 'Mirror token')
   if (mirrorTokenInput) mirrorTokenInput.placeholder = t('可选 Bearer Token', 'Optional Bearer token')
+  if (allowMcpSyncLabel) allowMcpSyncLabel.textContent = t('允许 MCP 触发同步', 'Allow MCP-triggered sync')
   if (scheduleSelect) {
     const labels = {
       0: t('仅手动', 'Manual only'),
@@ -244,6 +247,15 @@ if (mirrorTokenInput) {
   })
   mirrorTokenInput.addEventListener('change', async () => {
     await chrome.storage.local.set({ mirrorToken: mirrorTokenInput.value.trim() })
+  })
+}
+
+if (allowMcpSync) {
+  chrome.storage.local.get({ allowMcpSync: true }).then((res) => {
+    allowMcpSync.checked = res.allowMcpSync !== false
+  })
+  allowMcpSync.addEventListener('change', async () => {
+    await chrome.storage.local.set({ allowMcpSync: allowMcpSync.checked })
   })
 }
 

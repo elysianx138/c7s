@@ -46,3 +46,39 @@ export async function postToMirror(hubUrl, payload, tokenOverride) {
     }
   }
 }
+
+export async function fetchPendingSyncRequest(hubUrl, tokenOverride) {
+  if (!hubUrl) return null
+  const baseUrl = hubUrl.replace(/\/$/, '')
+  const token = tokenOverride !== undefined ? String(tokenOverride || '').trim() : await getMirrorToken()
+  const headers = {}
+  if (token) headers.Authorization = `Bearer ${token}`
+  try {
+    const res = await fetch(`${baseUrl}/api/sync-request`, { method: 'GET', headers })
+    if (!res.ok) return null
+    const json = await res.json().catch(() => null)
+    return json?.request?.status === 'pending' ? json.request : null
+  }
+  catch {
+    return null
+  }
+}
+
+export async function reportSyncResult(hubUrl, payload, tokenOverride) {
+  if (!hubUrl || !payload?.id) return false
+  const baseUrl = hubUrl.replace(/\/$/, '')
+  const token = tokenOverride !== undefined ? String(tokenOverride || '').trim() : await getMirrorToken()
+  const headers = { 'Content-Type': 'application/json' }
+  if (token) headers.Authorization = `Bearer ${token}`
+  try {
+    const res = await fetch(`${baseUrl}/api/sync-result`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(payload),
+    })
+    return res.ok
+  }
+  catch {
+    return false
+  }
+}
