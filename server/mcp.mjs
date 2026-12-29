@@ -369,7 +369,7 @@ const TOOLS = [
       type: 'object',
       properties: {
         platform: { type: 'string', enum: SYNC_PLATFORMS, description: 'Target platform to refresh (defaults to wechat)' },
-        waitSeconds: { type: 'number', description: 'Optional seconds to wait for extension completion (0-30, default 15)' },
+        waitSeconds: { type: 'number', description: 'Optional seconds to wait for extension completion (0-90, default 70 to cover the 60s extension alarm poll)' },
       },
       required: [],
     },
@@ -819,7 +819,7 @@ function handleRequest(req) {
       const toolArgs = params?.arguments || {}
       const result = executeTool(toolName, toolArgs)
       if (toolName === 'request_sync' && result.status === 'pending') {
-        const waitSec = Math.min(30, Math.max(0, Number(toolArgs.waitSeconds ?? 15)))
+        const waitSec = Math.min(90, Math.max(0, Number(toolArgs.waitSeconds ?? 70)))
         if (waitSec > 0) {
           const reqId = result.request?.id
           const deadline = Date.now() + waitSec * 1000
