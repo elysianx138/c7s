@@ -2886,4 +2886,91 @@ describe('Issue regressions (#5, #6, #7)', () => {
     assert.equal(badLines[0].error, undefined)
     assert.equal(JSON.parse(badLines[0].result.content[0].text).freshness.readError, true)
   })
+
+  it('prefers actual sent_info.time/sent_time over draft create_time using local date for WeChat articles', () => {
+    const bgSrc = readFileSync(join(extensionDir, 'background.js'), 'utf8')
+    const fmtMatch = bgSrc.match(/function formatDate\(d\) \{[\s\S]*?\n\}/)
+    const fmtTsMatch = bgSrc.match(/function formatTsLocalDate\(tsSec\) \{[\s\S]*?\n\}/)
+    const parseMatch = bgSrc.match(/function parsePublishListJson\(data\) \{[\s\S]*?\n\}/)
+    assert.ok(fmtMatch && fmtTsMatch && parseMatch)
+
+    // Scheduled article created Dec 20, modified Dec 21, actually published Dec 24 00:30 local (Dec 23 16:30 UTC in +08)
+    const createTs = Math.floor(new Date(2026, 11, 20, 10, 0, 0).getTime() / 1000)
+    const updateTs = Math.floor(new Date(2026, 11, 21, 15, 0, 0).getTime() / 1000)
+    const sentTs = Math.floor(new Date(2026, 11, 24, 0, 30, 0).getTime() / 1000)
+
+    const parsePublishListJson = new Function(
+      'summarizeShape', 'pickNum',
+      `${fmtMatch[0]}\n${fmtTsMatch[0]}\n${parseMatch[0]}\nreturn parsePublishListJson`,
+    )(() => ({}), (...vals) => vals.find(v => Number.isFinite(Number(v)) && Number(v) > 0) || 0)
+
+    const parsed = parsePublishListJson({
+      publish_page: JSON.stringify({
+        total_count: 1,
+        publish_list: [{
+          publish_info: JSON.stringify({
+            sent_info: { time: sentTs },
+            appmsgex: [{
+              appmsgid: 9001,
+              title: 'Scheduled Post',
+              create_time: createTs,
+              update_time: updateTs,
+            }],
+          }),
+        }],
+      }),
+    })
+    assert.equal(parsed.items.length, 1)
+    assert.equal(parsed.items[0].publishedAt, '2026-12-24')
+
+    // Fallback when sent_info.time is missing: prefers update_time over create_time
+    const parsedFallback = parsePublishListJson({
+      publish_page: JSON.stringify({
+        total_count: 1,
+        publish_list: [{
+          publish_info: JSON.stringify({
+            appmsgex: [{
+              appmsgid: 9002,
+              title: 'No Sent Time',
+              create_time: createTs,
+              update_time: updateTs,
+            }],
+          }),
+        }],
+      }),
+    })
+    assert.equal(parsedFallback.items[0].publishedAt, '2026-12-21')
+
+    // Ensure newmasssendpage sent.sent_time also backfills existing items
+    assert.match(bgSrc, /if \(sentDate\) target\.publishedAt = sentDate/)
+
+    // Harden formatTsLocalDate against string "0", booleans, overflow, and ms timestamps
+    const formatTsLocalDate = new Function(`${fmtMatch[0]}\n${fmtTsMatch[0]}\nreturn formatTsLocalDate`)()
+    assert.equal(formatTsLocalDate('0'), '')
+    assert.equal(formatTsLocalDate(0), '')
+    assert.equal(formatTsLocalDate(null), '')
+    assert.equal(formatTsLocalDate(true), '')
+    assert.equal(formatTsLocalDate(-1), '')
+    assert.equal(formatTsLocalDate(1e18), '')
+    assert.equal(formatTsLocalDate(sentTs * 1000), '2026-12-24')
+
+    // Truthy "0" sent_info.time must fall through to update_time / create_time via pickNum
+    const parsedZeroSent = parsePublishListJson({
+      publish_page: JSON.stringify({
+        total_count: 1,
+        publish_list: [{
+          publish_info: JSON.stringify({
+            sent_info: { time: '0' },
+            appmsgex: [{
+              appmsgid: 9003,
+              title: 'Zero Sent Time',
+              create_time: createTs,
+              update_time: updateTs,
+            }],
+          }),
+        }],
+      }),
+    })
+    assert.equal(parsedZeroSent.items[0].publishedAt, '2026-12-21')
+  })
 })
