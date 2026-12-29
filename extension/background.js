@@ -16,8 +16,12 @@ function formatDate(d) {
 }
 
 function formatTsLocalDate(tsSec) {
+  if (tsSec === null || tsSec === undefined || tsSec === '' || typeof tsSec === 'boolean') return ''
   const n = Number(tsSec)
-  return Number.isFinite(n) && n > 0 ? formatDate(new Date(n * 1000)) : ''
+  if (!Number.isFinite(n) || n <= 0) return ''
+  const sec = n >= 1e12 ? n / 1000 : n
+  const d = new Date(sec * 1000)
+  return Number.isNaN(d.getTime()) ? '' : formatDate(d)
 }
 
 async function getSettings() {
@@ -104,7 +108,7 @@ function parsePublishListJson(data) {
       const msg = appmsgex[i]
       if (!msg?.title && !msg?.digest) continue
       const stat = msg.appmsg_stat || msg.stat || sentResults[i] || {}
-      const publishTs = info?.sent_info?.time || msg.update_time || msg.create_time
+      const publishTs = pickNum(info?.sent_info?.time, msg.update_time, msg.create_time)
       const publishedAt = formatTsLocalDate(publishTs) || formatDate(new Date())
       const rawAid = msg.appmsgid
         ? (appmsgex.length > 1 && i > 0 ? `${msg.appmsgid}_${msg.itemidx || (i + 1)}` : String(msg.appmsgid))

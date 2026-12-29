@@ -2943,5 +2943,34 @@ describe('Issue regressions (#5, #6, #7)', () => {
 
     // Ensure newmasssendpage sent.sent_time also backfills existing items
     assert.match(bgSrc, /if \(sentDate\) target\.publishedAt = sentDate/)
+
+    // Harden formatTsLocalDate against string "0", booleans, overflow, and ms timestamps
+    const formatTsLocalDate = new Function(`${fmtMatch[0]}\n${fmtTsMatch[0]}\nreturn formatTsLocalDate`)()
+    assert.equal(formatTsLocalDate('0'), '')
+    assert.equal(formatTsLocalDate(0), '')
+    assert.equal(formatTsLocalDate(null), '')
+    assert.equal(formatTsLocalDate(true), '')
+    assert.equal(formatTsLocalDate(-1), '')
+    assert.equal(formatTsLocalDate(1e18), '')
+    assert.equal(formatTsLocalDate(sentTs * 1000), '2026-12-24')
+
+    // Truthy "0" sent_info.time must fall through to update_time / create_time via pickNum
+    const parsedZeroSent = parsePublishListJson({
+      publish_page: JSON.stringify({
+        total_count: 1,
+        publish_list: [{
+          publish_info: JSON.stringify({
+            sent_info: { time: '0' },
+            appmsgex: [{
+              appmsgid: 9003,
+              title: 'Zero Sent Time',
+              create_time: createTs,
+              update_time: updateTs,
+            }],
+          }),
+        }],
+      }),
+    })
+    assert.equal(parsedZeroSent.items[0].publishedAt, '2026-12-21')
   })
 })
