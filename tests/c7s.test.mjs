@@ -2863,7 +2863,7 @@ describe('Issue regressions (#5, #6, #7)', () => {
     const lines = out.trim().split('\n').map(l => JSON.parse(l))
     const rsTool = lines[0].result.tools.find(tool => tool.name === 'request_sync')
     assert.ok(rsTool)
-    assert.match(rsTool.inputSchema.properties.waitSeconds.description, /0-90, default 70/)
+    assert.match(rsTool.inputSchema.properties.waitSeconds.description, /0-90, default 50/)
     const ov = JSON.parse(lines[1].result.content[0].text)
     assert.ok(ov.freshness && typeof ov.freshness.isStale === 'boolean')
     const rs = JSON.parse(lines[2].result.content[0].text)
